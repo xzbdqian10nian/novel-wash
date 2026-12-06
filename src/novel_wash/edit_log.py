@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import statistics
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .contracts import escape_json_line_separators
 
 CHAPTER_HEADING_RE = re.compile(
     r"^[ \t\u3000]*(?:"
@@ -281,9 +285,17 @@ class BookEditLog:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        text = escape_json_line_separators(json.dumps(self.to_dict(), ensure_ascii=False, indent=2)) + "\n"
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=".nw_tmp_", suffix=".tmp")
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     @classmethod
     def load(cls, path: Path) -> "BookEditLog":

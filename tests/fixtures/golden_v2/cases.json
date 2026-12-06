@@ -1,0 +1,684 @@
+[
+  {
+    "id": "gb18030_invalid_byte",
+    "category": "encoding",
+    "input_hex": "d6d0b9fa81",
+    "expected_preserve": [
+      "中国�"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Invalid GB18030 tail previously produced fake private-use characters.",
+    "expected_decoded_text": "中国�",
+    "expected_lines": [
+      "中国�"
+    ],
+    "expected_encoding": "gb18030-replace",
+    "expected_decode_errors": true,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf8_traditional",
+    "category": "encoding",
+    "input_text": "鴛鴦",
+    "expected_preserve": [
+      "鴛鴦"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Short traditional UTF-8 misclassified.",
+    "expected_decoded_text": "鴛鴦",
+    "expected_lines": [
+      "鴛鴦"
+    ],
+    "expected_encoding": "utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf8_emoji",
+    "category": "encoding",
+    "input_text": "🙂",
+    "expected_preserve": [
+      "🙂"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Emoji misread as legacy mojibake.",
+    "expected_decoded_text": "🙂",
+    "expected_lines": [
+      "🙂"
+    ],
+    "expected_encoding": "utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf8_greek",
+    "category": "encoding",
+    "input_text": "θ",
+    "expected_preserve": [
+      "θ"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Short Greek UTF-8 misclassified.",
+    "expected_decoded_text": "θ",
+    "expected_lines": [
+      "θ"
+    ],
+    "expected_encoding": "utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf8_accent",
+    "category": "encoding",
+    "input_text": "é",
+    "expected_preserve": [
+      "é"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Valid accented UTF-8 misclassified.",
+    "expected_decoded_text": "é",
+    "expected_lines": [
+      "é"
+    ],
+    "expected_encoding": "utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf8_accent_control",
+    "category": "encoding",
+    "input_text": "é\u001a",
+    "expected_preserve": [
+      "é\u001a"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "SUB control must not override valid UTF-8.",
+    "expected_decoded_text": "é\u001a",
+    "expected_lines": [
+      "é\u001a"
+    ],
+    "expected_encoding": "utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf8_literal_replacement",
+    "category": "encoding",
+    "input_text": "A�",
+    "expected_preserve": [
+      "A�"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Literal replacement character is not a decode error.",
+    "expected_decoded_text": "A�",
+    "expected_lines": [
+      "A�"
+    ],
+    "expected_encoding": "utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "big5_taiwan",
+    "category": "encoding",
+    "input_hex": "bb4fc657",
+    "expected_preserve": [
+      "臺灣"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Common Big5 characters misread as GB18030.",
+    "expected_decoded_text": "臺灣",
+    "expected_lines": [
+      "臺灣"
+    ],
+    "expected_encoding": "big5",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": false,
+    "expected_no_pua": true
+  },
+  {
+    "id": "gb18030_directory",
+    "category": "encoding",
+    "input_hex": "c4bfc2bc0ad5e2cac7d5fdcec4a1a30a",
+    "expected_preserve": [
+      "目录",
+      "这是正文。"
+    ],
+    "expected_remove": [
+      "Ŀ¼"
+    ],
+    "target_milestone": "WP-1",
+    "notes": "Legacy directory heading happens to be valid two-byte UTF-8.",
+    "expected_decoded_text": "目录\n这是正文。\n",
+    "expected_lines": [
+      "目录",
+      "这是正文。"
+    ],
+    "expected_encoding": "gb18030",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": true,
+    "expected_no_pua": true
+  },
+  {
+    "id": "mixed_directory",
+    "category": "encoding",
+    "input_hex": "e4bda0e5a5bd0ac4bfc2bc0ad5fdcec4a1a30a",
+    "expected_preserve": [
+      "你好",
+      "目录",
+      "正文。"
+    ],
+    "expected_remove": [
+      "Ŀ¼",
+      "浣犲ソ"
+    ],
+    "target_milestone": "WP-1",
+    "notes": "Mixed file must retain both UTF-8 greeting and legacy directory heading.",
+    "expected_decoded_text": "你好\n目录\n正文。\n",
+    "expected_lines": [
+      "你好",
+      "目录",
+      "正文。"
+    ],
+    "expected_encoding": "mixed:gb18030+utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": true,
+    "expected_trailing_newline": true,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf_32_le_bom",
+    "category": "encoding",
+    "input_hex": "fffe0000327500000a000000636b000087650000023000000a000000",
+    "expected_preserve": [
+      "甲",
+      "正文。"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "UTF-32LE BOM shares UTF-16LE prefix; match the full BOM first.",
+    "expected_decoded_text": "甲\n正文。\n",
+    "expected_lines": [
+      "甲",
+      "正文。"
+    ],
+    "expected_encoding": "utf-32-le",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": true,
+    "expected_no_pua": true
+  },
+  {
+    "id": "utf_16_le_bom",
+    "category": "encoding",
+    "input_hex": "fffe32750a00636b876502300a00",
+    "expected_preserve": [
+      "甲",
+      "正文。"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "UTF-32LE BOM shares UTF-16LE prefix; match the full BOM first.",
+    "expected_decoded_text": "甲\n正文。\n",
+    "expected_lines": [
+      "甲",
+      "正文。"
+    ],
+    "expected_encoding": "utf-16-le",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": true,
+    "expected_no_pua": true
+  },
+  {
+    "id": "unicode_line_separators",
+    "category": "line_separator_hazard",
+    "input_text": "甲\u2028乙\u2029丙\u0085丁\u000b戊\f己\r\n正文。\r末尾\n",
+    "expected_preserve": [
+      "甲\u2028乙\u2029丙\u0085丁\u000b戊\f己",
+      "正文。",
+      "末尾"
+    ],
+    "expected_remove": [],
+    "target_milestone": "WP-1",
+    "notes": "Unicode line-like characters shifted original physical offsets; only CRLF/LF/CR split.",
+    "expected_decoded_text": "甲\u2028乙\u2029丙\u0085丁\u000b戊\f己\r\n正文。\r末尾\n",
+    "expected_lines": [
+      "甲\u2028乙\u2029丙\u0085丁\u000b戊\f己",
+      "正文。",
+      "末尾"
+    ],
+    "expected_encoding": "utf-8",
+    "expected_decode_errors": false,
+    "expected_mixed": false,
+    "expected_trailing_newline": true,
+    "expected_no_pua": true
+  },
+  {
+    "id": "cjk_numeric_names",
+    "category": "protection_cjk_name",
+    "input_text": "伍大人请江柒柒和张肆入席。",
+    "expected_preserve": [
+      "伍大人",
+      "江柒柒",
+      "张肆"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Financial numeral names mistaken for watermark digits."
+  },
+  {
+    "id": "cjk_yueyi_names",
+    "category": "protection_cjk_name",
+    "input_text": "陆月怡回头，侍女喊道：“月怡姑娘！”",
+    "expected_preserve": [
+      "陆月怡",
+      "月怡姑娘"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Yueyi watermark rules confused personal names with site markers."
+  },
+  {
+    "id": "cjk_idioms_titles",
+    "category": "protection_cjk_name",
+    "input_text": "伍长说不能肆意妄为，柒号的任务也不可能一蹴而就。",
+    "expected_preserve": [
+      "伍长",
+      "肆意妄为",
+      "柒号",
+      "一蹴而就"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Ordinary idioms, ranks and aliases lost characters to numeral cleanup."
+  },
+  {
+    "id": "pinyin_dialogue",
+    "category": "protection_pinyin",
+    "input_text": "“这个sāo包，tā妈的！”他骂道，“cào！”",
+    "expected_preserve": [
+      "sāo包",
+      "tā妈的",
+      "cào"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Tone-marked dialogue misclassified as Latin noise."
+  },
+  {
+    "id": "pinyin_nouns",
+    "category": "protection_pinyin",
+    "input_text": "他端起步qiāng，望向千jǐng外的山坡。",
+    "expected_preserve": [
+      "步qiāng",
+      "千jǐng"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Mixed Han and tone-marked syllables must not be stripped."
+  },
+  {
+    "id": "pinyin_tone_lesson",
+    "category": "protection_pinyin",
+    "input_text": "老师念道：“ā á ǎ à，这是四个声调。”",
+    "expected_preserve": [
+      "ā á ǎ à"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Phonetic teaching dialogue contains legitimate accented vowels."
+  },
+  {
+    "id": "technical_single_letters",
+    "category": "protection_technical",
+    "input_text": "他用U盘拷走C语言程序，随后查看B超报告。",
+    "expected_preserve": [
+      "U盘",
+      "C语言",
+      "B超"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Single Latin letters in technical nouns mistaken for inline junk."
+  },
+  {
+    "id": "technical_virus_grade",
+    "category": "protection_technical",
+    "input_text": "A级任务是调查T病毒与DNA双螺旋的关系。",
+    "expected_preserve": [
+      "A级任务",
+      "T病毒",
+      "DNA双螺旋"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Task grades and scientific terminology lost Latin characters."
+  },
+  {
+    "id": "technical_roman",
+    "category": "protection_technical",
+    "input_text": "Ⅲ型机甲比Ⅰ代轻巧。",
+    "expected_preserve": [
+      "Ⅲ型机甲",
+      "Ⅰ代"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Roman model numerals matched as decorative spam."
+  },
+  {
+    "id": "technical_greek",
+    "category": "protection_technical",
+    "input_text": "厚度为5 μm，π≈3.14；记录α射线、β测试及θ角。",
+    "expected_preserve": [
+      "μm",
+      "π≈3.14",
+      "α射线",
+      "β测试",
+      "θ角"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Greek symbols mistaken for soup anchors."
+  },
+  {
+    "id": "panel_level",
+    "category": "protection_panel",
+    "input_text": "【境界：LV0（0/1000）】",
+    "expected_preserve": [
+      "LV0（0/1000）"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Level progress panel mistaken for numeric spam."
+  },
+  {
+    "id": "panel_hp_mp",
+    "category": "protection_panel",
+    "input_text": "【HP: 1200/1200 MP: 800/800】",
+    "expected_preserve": [
+      "HP: 1200/1200 MP: 800/800"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Stat block punctuation and letters must remain intact."
+  },
+  {
+    "id": "timestamp_date",
+    "category": "protection_panel",
+    "input_text": "日志：2025-12-05 14:30:00\n档案日期：1998.07.15",
+    "expected_preserve": [
+      "2025-12-05 14:30:00",
+      "1998.07.15"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Timestamps and dates mistaken for watermarks."
+  },
+  {
+    "id": "equation_code",
+    "category": "protection_panel",
+    "input_text": "屏幕显示 E = mc^2，编号 silk12345，倒计时00:12:34。",
+    "expected_preserve": [
+      "E = mc^2",
+      "silk12345",
+      "00:12:34"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Equation caret, alphanumeric code and clock are legitimate."
+  },
+  {
+    "id": "chinese_years",
+    "category": "protection_year_hexagram",
+    "input_text": "二〇〇一年他离家，二〇〇八年才归来。",
+    "expected_preserve": [
+      "二〇〇一年",
+      "二〇〇八年"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Ideographic zeroes mistaken for censorship slots."
+  },
+  {
+    "id": "hexagrams",
+    "category": "protection_year_hexagram",
+    "input_text": "卦书上写着䷀乾为天、䷁坤为地。",
+    "expected_preserve": [
+      "䷀乾为天",
+      "䷁坤为地"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "I Ching symbols mistaken for Unicode pollution."
+  },
+  {
+    "id": "harmony_clean_prose",
+    "category": "harmony_fp",
+    "input_text": "他低头看了看，什么也没说。",
+    "expected_preserve": [
+      "他低头看了看，什么也没说。"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "No-model mode must not rewrite ordinary prose via harmony restoration."
+  },
+  {
+    "id": "safe_image_pair",
+    "category": "safe_path_bug",
+    "input_text": "[img]https://a.example/1.jpg[/img]这是夹在两张图中间的正常剧情正文。[img]https://a.example/2.jpg[/img]",
+    "expected_preserve": [
+      "这是夹在两张图中间的正常剧情正文。"
+    ],
+    "expected_remove": [
+      "[img]",
+      "[/img]",
+      "https://a.example/1.jpg",
+      "https://a.example/2.jpg"
+    ],
+    "target_milestone": "M1",
+    "notes": "Greedy image markup cleanup swallowed intervening plot."
+  },
+  {
+    "id": "scene_divider",
+    "category": "safe_path_bug",
+    "input_text": "他推门离去。\n*****\n天已经亮了。",
+    "expected_preserve": [
+      "他推门离去。",
+      "*****",
+      "天已经亮了。"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Scene divider mistaken for censorship placeholder."
+  },
+  {
+    "id": "adjacent_punctuation",
+    "category": "safe_path_bug",
+    "input_text": "他说：“你  好，世^界！”  转身离开。",
+    "expected_preserve": [
+      "你  好，",
+      "世界！”  转身离开。"
+    ],
+    "expected_remove": [
+      "^"
+    ],
+    "target_milestone": "M1",
+    "notes": "Post-cleanup deleted adjacent original spaces or punctuation outside edit span."
+  },
+  {
+    "id": "telegram_heading",
+    "category": "clear_line_fp",
+    "input_text": "Telegram频道：@novel_updates\n他打开Telegram给朋友发了条消息。",
+    "expected_preserve": [
+      "他打开Telegram给朋友发了条消息。"
+    ],
+    "expected_remove": [
+      "Telegram频道：@novel_updates"
+    ],
+    "target_milestone": "M1",
+    "notes": "Channel heading is an ad, unlike ordinary mention of Telegram."
+  },
+  {
+    "id": "ad_yeudusk",
+    "category": "deformed_ad",
+    "input_text": "他合上书，走出房间。\nyeudusk\n夜色渐深。",
+    "expected_preserve": [
+      "他合上书，走出房间。",
+      "夜色渐深。"
+    ],
+    "expected_remove": [
+      "yeudusk"
+    ],
+    "target_milestone": "M3",
+    "notes": "Deformed Yueyi token evaded exact matcher."
+  },
+  {
+    "id": "ad_fullwidth_url",
+    "category": "deformed_ad",
+    "input_text": "他合上书，走出房间。\nｈｔｔｐｓ://ｗｗｗ.101kks.ｃｏｍ\n夜色渐深。",
+    "expected_preserve": [
+      "他合上书，走出房间。",
+      "夜色渐深。"
+    ],
+    "expected_remove": [
+      "ｈｔｔｐｓ://ｗｗｗ.101kks.ｃｏｍ"
+    ],
+    "target_milestone": "M3",
+    "notes": "Fullwidth URL evaded ASCII matcher."
+  },
+  {
+    "id": "ad_cyrillic",
+    "category": "deformed_ad",
+    "input_text": "他合上书，走出房间。\nsuimеng\n夜色渐深。",
+    "expected_preserve": [
+      "他合上书，走出房间。",
+      "夜色渐深。"
+    ],
+    "expected_remove": [
+      "suimеng"
+    ],
+    "target_milestone": "M3",
+    "notes": "Cyrillic е evaded literal site-name match."
+  },
+  {
+    "id": "ad_spaced_domain",
+    "category": "deformed_ad",
+    "input_text": "他合上书，走出房间。\nw w w . b i q u g e . c o m\n夜色渐深。",
+    "expected_preserve": [
+      "他合上书，走出房间。",
+      "夜色渐深。"
+    ],
+    "expected_remove": [
+      "w w w . b i q u g e . c o m"
+    ],
+    "target_milestone": "M3",
+    "notes": "Spaces defeated domain matcher."
+  },
+  {
+    "id": "ad_next_page",
+    "category": "deformed_ad",
+    "input_text": "他合上书，走出房间。\n本章未完，请点击下一页继续阅读\n夜色渐深。",
+    "expected_preserve": [
+      "他合上书，走出房间。",
+      "夜色渐深。"
+    ],
+    "expected_remove": [
+      "本章未完，请点击下一页继续阅读"
+    ],
+    "target_milestone": "M3",
+    "notes": "Pagination boilerplate leaked into reader edition."
+  },
+  {
+    "id": "ad_manual_typing",
+    "category": "deformed_ad",
+    "input_text": "他合上书，走出房间。\n正在手打中，请稍后刷新\n夜色渐深。",
+    "expected_preserve": [
+      "他合上书，走出房间。",
+      "夜色渐深。"
+    ],
+    "expected_remove": [
+      "正在手打中，请稍后刷新"
+    ],
+    "target_milestone": "M3",
+    "notes": "Site placeholder emitted as chapter content."
+  },
+  {
+    "id": "chapter_stub",
+    "category": "splice_or_stub_chapter",
+    "input_text": "第7章 山门\n正在手打中，请稍后刷新...",
+    "expected_preserve": [
+      "第7章 山门"
+    ],
+    "expected_remove": [
+      "正在手打中，请稍后刷新..."
+    ],
+    "target_milestone": "M1",
+    "notes": "Placeholder-only chapter must be flagged as stub, not complete."
+  },
+  {
+    "id": "chapter_truncated",
+    "category": "splice_or_stub_chapter",
+    "input_text": "第8章 暗室\n...突然门开了，本章未完，点击下一页继续阅读",
+    "expected_preserve": [
+      "第8章 暗室",
+      "...突然门开了，"
+    ],
+    "expected_remove": [
+      "本章未完，点击下一页继续阅读"
+    ],
+    "target_milestone": "M1",
+    "notes": "Pagination tail signals truncation; removing boilerplate cannot restore missing content."
+  },
+  {
+    "id": "chapter_gap",
+    "category": "splice_or_stub_chapter",
+    "input_text": "第10章 入门\n师父传了他一套剑诀。\n第13章 下山\n他带剑辞别师门。",
+    "expected_preserve": [
+      "第10章 入门",
+      "第13章 下山",
+      "师父传了他一套剑诀。",
+      "他带剑辞别师门。"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M1",
+    "notes": "Ordinal jump indicates missing chapters 11–12."
+  },
+  {
+    "id": "chapter_frankenstein_vip",
+    "category": "splice_or_stub_chapter",
+    "input_text": "第1章\n少年拜入青云宗。\n第2章\n师父赠他一柄木剑。\n第3章\n他在后山引气入体。\n第4章\n同门约他试剑。\n第5章\n他学会御剑之术。\n第6章\n山门外妖气涌动。\n第7章\n众人合力守住灵脉。\n第8章\n掌门赐下修行丹药。\n第9章\n他下山寻找灵草。\n第10章\n古洞里藏着一部剑诀。\n第11章\n他参悟剑诀第一式。\n第12章\n妖兽袭来，他祭出飞剑。\n第13章\n他带灵草返回宗门。\n第14章\n长老传授护体法阵。\n第15章\n他闭关炼化灵石。\n第16章\n出关后灵力大增。\n第17章\n宗门举行试剑大会。\n第18章\n他与师兄切磋剑法。\n第19章\n掌门命他镇守山门。\n第20章\n他察觉魔气渗入阵眼。\n第21章\n众弟子修补护山大阵。\n第22章\n他追踪魔修来到古城。\n第23章\n古城下封着一条灵脉。\n第24章\n他寻得封印阵图。\n第25章\n师姐助他破解古阵。\n第26章\n魔修试图夺走阵图。\n第27章\n他借飞剑逃出古城。\n第28章\n二人带阵图回到宗门。\n第29章\n长老解开阵图的秘密。\n第30章\n他们决定进入秘境。\n第31章\n秘境中遍布上古禁制。\n第32章\n他炼化一枚灵玉。\n第33章\n众人穿过剑冢。\n第34章\n他从石碑领悟剑意。\n第35章\n魔修闯入秘境。\n第36章\n他以剑阵守护同门。\n第37章\n师姐找到返回的传送阵。\n第38章\n他们将秘境所得献给宗门。\n第39章\n掌门许他闭关突破。\n第40章\n雷劫散去，他踏入金丹境。\n第41章 VIP 球场\n第四节还剩两分钟，他投进三分球。赛后他和女友回酒店，两人缠绵了一夜。",
+    "expected_preserve": [
+      "少年拜入青云宗。",
+      "雷劫散去，他踏入金丹境。"
+    ],
+    "expected_remove": [],
+    "target_milestone": "M2",
+    "notes": "After forty fantasy chapters an unrelated modern basketball/erotic-romance VIP chapter appears; flag splice suspicion rather than silently deleting prose."
+  }
+]

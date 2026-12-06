@@ -54,7 +54,12 @@ def test_inline_rules_pass1_pass2_and_hard_protections():
     # Proper noun protection + Pass 1/2 peeling
     assert "青云城" in res.proper_nouns
     assert "和谐与温柔平静需要清洗。" == peeled[2]
-    assert "所以三位守卫希霖望趁着巴最后这段淋夜色咎,停衫留在青云城中,好好的揪查探、商议一下三十六层高塔的攻略方法," == peeled[3]
+    assert "所以三靈位夢守卫希霖望趁着巴最后这段淋夜色咎,停衫留在青云城中,好好的揪查探、商议一下三十六层高塔的攻略方法," == peeled[3]
+    assert all(ch not in peeled[3] for ch in "陾⑸|;VI")
+    task = next(t for t in res.tasks if t.line_num == 4)
+    assert {("靈", "C", "ambiguous_tier_r_candidate"), ("夢", "C", "ambiguous_tier_r_candidate")} <= {
+        (c.char, c.tier, c.reason) for c in task.candidates
+    }
     assert peeled[4] == "“我带你去。”"
     # Clean traps untouched
     assert peeled[5] == lines[5]
@@ -220,7 +225,7 @@ def test_blocker1_dialogue_prose_and_ad_regex_and_six_digit_cluster():
     applied, _ = apply_and_verify(lines, se)
     assert applied[8] == "来源：这是他写下的案情笔记。"
     assert applied[9] == "他轻声说：“记住网址和密码再走。”"
-    assert applied[11] == "她说：“ 就行。”"
+    assert applied[11] == "她说：“记住网址https://abc.com 就行。”"
 
     # Explicit clean-safe ad pass also spares prose/dialogue
     ad_only = detect_explicit_ads_only(lines)
@@ -228,23 +233,26 @@ def test_blocker1_dialogue_prose_and_ad_regex_and_six_digit_cluster():
     assert ad_applied[8] == lines[8]
     assert ad_applied[9] == lines[9]
     assert ad_applied[10] == ""
-    assert ad_applied[11] == "她说：“ 就行。”"
+    assert ad_applied[11] == lines[11]
 
-    # Standalone URL source ad clears; source prefix glued to dialogue strips only prefix while keeping prose
+    # Standalone URL source ad clears; source/url prefix glued outside dialogue strips only prefix while keeping prose
     mixed_src = [
         "第一章 开始",
         "来源：https://example.com。她说：“这是假的。”",
         "来源：https://example.com。她说：‘这是假的。’",
+        "记住网址：https://abc.com 她说：“就行。”",
         "然后她合上笔记。",
     ]
     clean_mixed = detect_explicit_ads_only(mixed_src)
     applied_mixed, _ = apply_and_verify(mixed_src, clean_mixed)
     assert applied_mixed[1] == "她说：“这是假的。”"
     assert applied_mixed[2] == "她说：‘这是假的。’"
+    assert applied_mixed[3] == "她说：“就行。”"
     full_mixed, _, _, _ = detect_soup_and_ads(mixed_src)
     applied_full_mixed, _ = apply_and_verify(mixed_src, full_mixed)
     assert applied_full_mixed[1] == "她说：“这是假的。”"
     assert applied_full_mixed[2] == "她说：‘这是假的。’"
+    assert applied_full_mixed[3] == "她说：“就行。”"
 
     # Six-digit cluster rescue works for both ASCII and circled seeds
     for seq in (["群123456"] * 3 + ["123456"], ["群①②③④⑤⑥"] * 3 + ["123456"]):

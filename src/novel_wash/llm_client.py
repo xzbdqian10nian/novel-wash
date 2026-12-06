@@ -1128,6 +1128,9 @@ class LLMRouter:
     def report_good_output(self, group: str, model: str, *, probe_token: int | None = None) -> None:
         self._breaker(f"{group}/{model}").record_success(token=probe_token, is_deferred=True)
 
+    def release_probe(self, group: str, model: str, *, probe_token: int | None = None) -> None:
+        self._breaker(f"{group}/{model}").release_probe(probe_token)
+
     def close(self) -> None:
         if self._owns_client:
             self._client.close()
@@ -1341,21 +1344,55 @@ class LLMRouter:
 
         raise RuntimeError(f"All {max_retries} attempts failed for {lookup_name}: {last_err}")
 
+    def _validate_pool_group_override(self, pool_name: str, group_override: str | None) -> str | None:
+        eff_group = group_override.strip() if isinstance(group_override, str) and group_override.strip() else None
+        if not eff_group:
+            return None
+        if eff_group not in self._providers:
+            raise RouterConfigError(f"Unknown provider '{eff_group}' for pool '{pool_name}'.")
+        if eff_group not in self._keys:
+            hints = self._key_hints.get(eff_group) or ["NOVEL_WASH_API_KEY"]
+            raise RouterConfigError(
+                f"Missing API key for provider '{eff_group}' (pool '{pool_name}'). "
+                f"Set {' or '.join(hints)} in .env or environment (or pass --api-key)."
+            )
+        return eff_group
+
+    def _pool_has_static_provider_route(self, pool_name: str, provider_name: str) -> bool:
+        raw_routes = self.config.get("pools", {}).get(pool_name, [])
+        models_cfg = self.config.get("models", {})
+        for r in raw_routes:
+            if "/" not in r:
+                continue
+            g, m = r.split("/", 1)
+            if g != provider_name:
+                continue
+            mcfg = models_cfg.get(m)
+            if not mcfg or not mcfg.get("enabled", True):
+                continue
+            if self._provider_allows_model(g, m, True):
+                return True
+        return False
+
     def _eligible_pool_routes(
         self,
         pool_name: str,
         *,
         exclude_families: frozenset[str] = frozenset(),
         exclude_routes: frozenset[str] = frozenset(),
+        group_override: str | None = None,
         respect_breaker: bool = True,
     ) -> list[tuple[str, str]]:
         raw_routes = self.config.get("pools", {}).get(pool_name, [])
+        eff_group = group_override.strip() if isinstance(group_override, str) and group_override.strip() else None
         now = self._monotonic()
         out: list[tuple[str, str]] = []
         for r in raw_routes:
             if "/" not in r:
                 continue
             g, m = r.split("/", 1)
+            if eff_group and g != eff_group:
+                continue
             mcfg = self.config.get("models", {}).get(m)
             if not mcfg or not mcfg.get("enabled", True):
                 continue
@@ -1373,13 +1410,44 @@ class LLMRouter:
             out.append((g, m))
         return out
 
-    def pool_has_eligible_route(self, pool_name: str, *, exclude_families: frozenset[str] = frozenset()) -> bool:
-        return bool(self._eligible_pool_routes(pool_name, exclude_families=exclude_families, respect_breaker=False))
+    def pool_has_eligible_route(
+        self,
+        pool_name: str,
+        *,
+        exclude_families: frozenset[str] = frozenset(),
+        group_override: str | None = None,
+    ) -> bool:
+        eff_group = self._validate_pool_group_override(pool_name, group_override)
+        return bool(
+            self._eligible_pool_routes(
+                pool_name,
+                exclude_families=exclude_families,
+                group_override=eff_group,
+                respect_breaker=False,
+            )
+        )
 
-    def pool_concurrency(self, pool_name: str, *, exclude_families: frozenset[str] = frozenset()) -> int:
-        routes = self._eligible_pool_routes(pool_name, exclude_families=exclude_families, respect_breaker=True)
+    def pool_concurrency(
+        self,
+        pool_name: str,
+        *,
+        exclude_families: frozenset[str] = frozenset(),
+        group_override: str | None = None,
+    ) -> int:
+        eff_group = self._validate_pool_group_override(pool_name, group_override)
+        routes = self._eligible_pool_routes(
+            pool_name,
+            exclude_families=exclude_families,
+            group_override=eff_group,
+            respect_breaker=True,
+        )
         if not routes:
-            routes = self._eligible_pool_routes(pool_name, exclude_families=exclude_families, respect_breaker=False)
+            routes = self._eligible_pool_routes(
+                pool_name,
+                exclude_families=exclude_families,
+                group_override=eff_group,
+                respect_breaker=False,
+            )
         if not routes:
             return 1
         g = routes[0][0]
@@ -1394,6 +1462,7 @@ class LLMRouter:
         *,
         exclude_families: frozenset[str] = frozenset(),
         exclude_routes: frozenset[str] = frozenset(),
+        group_override: str | None = None,
         max_tokens: int | None = None,
         temperature: float | None = None,
         allow_low_censorship_fallback: bool = True,
@@ -1401,13 +1470,20 @@ class LLMRouter:
         _attempted: set[str] | None = None,
     ) -> tuple[str, CallMetrics]:
         """Route a chat call across an ordered `(provider/model)` pool with circuit breaking & policy failover."""
+        eff_group = self._validate_pool_group_override(pool_name, group_override)
+        if eff_group and not self._pool_has_static_provider_route(pool_name, eff_group):
+            raise RouterConfigError(f"Provider '{eff_group}' has no configured routes in pool '{pool_name}'.")
         attempted_routes: set[str] = _attempted if _attempted is not None else set()
         effective_excl = exclude_routes | attempted_routes
         eligible = self._eligible_pool_routes(
-            pool_name, exclude_families=exclude_families, exclude_routes=effective_excl
+            pool_name,
+            exclude_families=exclude_families,
+            exclude_routes=effective_excl,
+            group_override=eff_group,
         )
         if not eligible:
-            raise RuntimeError(f"No open healthy routes left in pool '{pool_name}'")
+            prov_note = f" for provider '{eff_group}'" if eff_group else ""
+            raise RuntimeError(f"No open healthy routes left in pool '{pool_name}'{prov_note}")
 
         policy_err: RouterContentPolicyError | None = None
         last_err: Exception | None = None
@@ -1501,7 +1577,10 @@ class LLMRouter:
                         if allow_low_censorship_fallback and pool_name != "low_censorship":
                             combined_excl = exclude_routes | attempted_routes
                             if self._eligible_pool_routes(
-                                "low_censorship", exclude_families=exclude_families, exclude_routes=combined_excl
+                                "low_censorship",
+                                exclude_families=exclude_families,
+                                exclude_routes=combined_excl,
+                                group_override=eff_group,
                             ):
                                 try:
                                     return self.chat_pool(
@@ -1510,6 +1589,7 @@ class LLMRouter:
                                         user_prompt,
                                         exclude_families=exclude_families,
                                         exclude_routes=exclude_routes,
+                                        group_override=eff_group,
                                         max_tokens=max_tokens,
                                         temperature=temperature,
                                         allow_low_censorship_fallback=False,
@@ -1557,7 +1637,10 @@ class LLMRouter:
                         if allow_low_censorship_fallback and pool_name != "low_censorship":
                             combined_excl = exclude_routes | attempted_routes
                             if self._eligible_pool_routes(
-                                "low_censorship", exclude_families=exclude_families, exclude_routes=combined_excl
+                                "low_censorship",
+                                exclude_families=exclude_families,
+                                exclude_routes=combined_excl,
+                                group_override=eff_group,
                             ):
                                 try:
                                     return self.chat_pool(
@@ -1566,6 +1649,7 @@ class LLMRouter:
                                         user_prompt,
                                         exclude_families=exclude_families,
                                         exclude_routes=exclude_routes,
+                                        group_override=eff_group,
                                         max_tokens=max_tokens,
                                         temperature=temperature,
                                         allow_low_censorship_fallback=False,

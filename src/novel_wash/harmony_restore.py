@@ -7,13 +7,86 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Callable
+from typing import Any, Callable
 
 from .edit_log import EditOp
 from .llm_client import RouterConfigError
 
 PLACE_RE = re.compile(r"\*{2,}|[〇○]{2}")
 CJK_ONE_RE = re.compile(r"[\u3400-\u9fff]")
+CHINESE_YEAR_RE = re.compile(
+    r"[一二三四五六七八九][〇○零一二三四五六七八九]{2,}年"
+    r"|[一二三四五六七八九][〇○零一二三四五六七八九]{3}"
+)
+ICHING_HEXAGRAM_RE = re.compile(r"[\u4dc0-\u4dff]")
+HEXAGRAM_DIAGRAM_LINE_RE = re.compile(r"[\u4dc0-\u4dff\s*〇○+\-_=.~—–─━·•]+")
+HEXAGRAM_ADJACENT_SLOT_RE = re.compile(
+    r"[\u4dc0-\u4dff]\s*(?:\*{2,}|[〇○]{2})|(?:\*{2,}|[〇○]{2})\s*[\u4dc0-\u4dff]"
+)
+SCENE_DIVIDER_RE = re.compile(
+    r"[+\-_=.~—–─━·•\s]*\*{2,}(?:[+\-_=.~—–─━·•\s]+\*{2,})*[+\-_=.~—–─━·•\s]*"
+)
+MARKDOWN_EMPHASIS_RE = re.compile(
+    r"(?<!\*)(\*{2,3})(?!\*)([^\s*，。！？；、](?:[^*\r\n，。！？；、]{0,18}[^\s*，。！？；、])?)\1(?!\*)"
+)
+_DANGLING_EMPHASIS_START = frozenset("的得地了着过和与及或把被让给向从往")
+_DANGLING_EMPHASIS_END = frozenset("的得地把被向从往")
+_EMPHASIS_BANNED_INNER = frozenset(
+    {
+        "和",
+        "与",
+        "及",
+        "或",
+        "跟",
+        "同",
+        "还有",
+        "以及",
+        "还是",
+        "或者",
+        "并且",
+        "而且",
+        "的",
+        "得",
+        "地",
+        "了",
+        "着",
+        "过",
+        "在",
+        "是",
+        "被",
+        "把",
+        "将",
+        "对",
+        "向",
+        "从",
+        "到",
+        "给",
+        "让",
+        "叫",
+        "比",
+        "而",
+        "且",
+        "又",
+        "也",
+        "还",
+        "都",
+        "就",
+        "才",
+        "却",
+        "但",
+        "之",
+        "我",
+        "你",
+        "他",
+        "她",
+        "它",
+        "我们",
+        "你们",
+        "他们",
+        "她们",
+    }
+)
+_PROMPT_CONTROL_TAG_RE = re.compile(r"\[\s*((?:[Ll]\s*\d+)|(?:[Cc][Tt][Xx]))\s*\]")
 
 _P = r"(?:\*{2,}|[〇○]{2})"
 
@@ -54,12 +127,115 @@ KNOWN_RESTORE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 BANNED_FILLS = {"情况", "关系", "咬", "那个", "这样", "那样", "什么", "这个"}
 
 
+def _spans_overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
+    return not (a_end <= b_start or a_start >= b_end)
+
+
+def _known_pattern_slot_spans(line: str, excluded_spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    slots: list[tuple[int, int]] = []
+    for pat, _ in KNOWN_RESTORE_PATTERNS:
+        for m in pat.finditer(line):
+            sub_match = PLACE_RE.search(m.group())
+            if not sub_match:
+                continue
+            st = m.start() + sub_match.start()
+            en = m.start() + sub_match.end()
+            if not any(_spans_overlap(st, en, es, ee) for es, ee in excluded_spans):
+                slots.append((st, en))
+    return slots
+
+
+def _is_valid_markdown_emphasis(
+    line: str,
+    start: int,
+    end: int,
+    inner: str,
+    delim_len: int,
+    known_slots: list[tuple[int, int]],
+) -> bool:
+    if not inner or not re.search(r"[\w]", inner):
+        return False
+    if inner in _EMPHASIS_BANNED_INNER:
+        return False
+    if inner[0] in _DANGLING_EMPHASIS_START or inner[-1] in _DANGLING_EMPHASIS_END:
+        return False
+    open_st, open_en = start, start + delim_len
+    close_st, close_en = end - delim_len, end
+    if any(
+        _spans_overlap(open_st, open_en, ks, ke) or _spans_overlap(close_st, close_en, ks, ke)
+        for ks, ke in known_slots
+    ):
+        return False
+    left_ch = line[start - 1] if start > 0 else ""
+    right_ch = line[end] if end < len(line) else ""
+    left_is_cjk = bool(left_ch and CJK_ONE_RE.match(left_ch))
+    right_is_cjk = bool(right_ch and CJK_ONE_RE.match(right_ch))
+    if left_is_cjk and right_is_cjk:
+        return False
+    return True
+
+
+def _protected_spans(line: str) -> list[tuple[int, int]]:
+    """Return spans (Chinese years, hexagram-adjacent slots, inline markdown emphasis) never treated as censored slots."""
+    spans: list[tuple[int, int]] = [(m.start(), m.end()) for m in CHINESE_YEAR_RE.finditer(line)]
+    if ICHING_HEXAGRAM_RE.search(line):
+        spans.extend((m.start(), m.end()) for m in HEXAGRAM_ADJACENT_SLOT_RE.finditer(line))
+    known_slots = _known_pattern_slot_spans(line, spans)
+    pos = 0
+    line_len = len(line)
+    while pos < line_len:
+        m = MARKDOWN_EMPHASIS_RE.search(line, pos)
+        if m is None:
+            break
+        delim_len = len(m.group(1))
+        inner = m.group(2)
+        if _is_valid_markdown_emphasis(line, m.start(), m.end(), inner, delim_len, known_slots):
+            spans.append((m.start(), m.end()))
+            pos = m.end()
+        else:
+            pos = max(pos + 1, m.end() - delim_len)
+    return spans
+
+
+def _is_hexagram_only_line(line: str) -> bool:
+    stripped = line.strip()
+    return bool(stripped and ICHING_HEXAGRAM_RE.search(stripped) and HEXAGRAM_DIAGRAM_LINE_RE.fullmatch(stripped))
+
+
+def _unprotected_placeholder_spans(line: str) -> list[tuple[int, int]]:
+    if not line or _is_hexagram_only_line(line) or SCENE_DIVIDER_RE.fullmatch(line.strip()):
+        return []
+    protected = _protected_spans(line)
+    return [
+        (m.start(), m.end())
+        for m in PLACE_RE.finditer(line)
+        if not any(_spans_overlap(m.start(), m.end(), ps, pe) for ps, pe in protected)
+    ]
+
+
+def _split_by_spans(text: str, spans: list[tuple[int, int]]) -> list[str]:
+    parts: list[str] = []
+    cur = 0
+    for st, en in spans:
+        parts.append(text[cur:st])
+        cur = en
+    parts.append(text[cur:])
+    return parts
+
+
+def _sanitize_ctx_text(text: str, *, escape_markers: bool = True) -> str:
+    if escape_markers:
+        text = text.replace("⟦", "〖").replace("⟧", "〗")
+    flat = re.sub(r"[\r\n\u2028\u2029]+", " ", text).strip()
+    return _PROMPT_CONTROL_TAG_RE.sub(r"［\1］", flat)
+
+
 def has_placeholder(s: str) -> bool:
     return bool(PLACE_RE.search(s))
 
 
 def leftover_count(s: str) -> int:
-    return len(PLACE_RE.findall(s))
+    return len(_unprotected_placeholder_spans(s))
 
 
 def is_fill_word(w: str) -> bool:
@@ -67,29 +243,48 @@ def is_fill_word(w: str) -> bool:
 
 
 def is_book_title(line: str) -> bool:
-    return bool(re.search(r"《[^》]*[*〇○]{2}[^》]*》", line))
+    spans = _unprotected_placeholder_spans(line)
+    if not spans:
+        return False
+    for m in re.finditer(r"《[^》]*》", line):
+        if any(m.start() < st and en < m.end() for st, en in spans):
+            return True
+    return False
 
 
 def is_uncertain_proper(line: str) -> bool:
-    if re.search(r"[颗枚株门本座]\s*[*〇○]{2}", line):
-        return True
-    if "毒" in line and re.search(r"[乃则若]是\s*[*〇○]{2}", line):
-        return True
+    spans = _unprotected_placeholder_spans(line)
+    if not spans:
+        return False
+    span_starts = {st for st, _ in spans}
+    for m in re.finditer(r"[颗枚株门本座]\s*([*〇○]{2})", line):
+        if m.start(1) in span_starts:
+            return True
+    if "毒" in line:
+        for m in re.finditer(r"[乃则若]是\s*([*〇○]{2})", line):
+            if m.start(1) in span_starts:
+                return True
     return False
 
 
 def is_false_positive(line: str) -> bool:
     if not has_placeholder(line):
         return True
-    if re.search(r"特[〇○]{2}", line):
+    if _is_hexagram_only_line(line):
         return True
-    if re.search(r"[的把了]\s*[〇○]{2}", line) and not re.search(r"\*{2,}", line):
+    if SCENE_DIVIDER_RE.fullmatch(line.strip()):
         return True
-    if re.search(r"[xX]{2,}", line) and not re.search(r"\*{2,}", line):
+    spans = _unprotected_placeholder_spans(line)
+    if not spans:
         return True
-    if re.search(r"口口相传|一口口|口水", line) and not re.search(r"\*{2,}", line):
+    has_unprotected_star = any(line[st] == "*" for st, _ in spans)
+    if re.search(r"特[〇○]{2}", line) and not has_unprotected_star:
         return True
-    if re.fullmatch(r"[+\-_=.\s]*\*{2,}[+\-_=.\s]*", line.strip()):
+    if re.search(r"[的把了]\s*[〇○]{2}", line) and not has_unprotected_star:
+        return True
+    if re.search(r"[xX]{2,}", line) and not has_unprotected_star:
+        return True
+    if re.search(r"口口相传|一口口|口水", line) and not has_unprotected_star:
         return True
     return False
 
@@ -127,8 +322,9 @@ def _is_banned_fill(word: str, left: str) -> bool:
 
 
 def fills_ok(prev: str, words: list[str]) -> bool:
-    parts = PLACE_RE.split(prev)
-    slots = len(parts) - 1
+    spans = _unprotected_placeholder_spans(prev)
+    parts = _split_by_spans(prev, spans)
+    slots = len(spans)
     if len(words) < slots:
         return False
     for i in range(slots):
@@ -143,31 +339,33 @@ def fills_ok(prev: str, words: list[str]) -> bool:
 
 
 def apply_fills(prev: str, fills: list[str]) -> str | None:
-    """Slot-only stitching: guarantees characters outside `**` / `〇〇` are untouched."""
-    slots = leftover_count(prev)
+    """Slot-only stitching: guarantees characters outside unprotected `**` / `〇〇` are untouched."""
+    spans = _unprotected_placeholder_spans(prev)
+    slots = len(spans)
     if not slots or len(fills) < slots:
         return None
     words = fills[:slots]
     if not fills_ok(prev, words):
         return None
-    idx = 0
-
-    def _repl(_m: re.Match[str]) -> str:
-        nonlocal idx
-        w = words[idx]
-        idx += 1
-        return w
-
-    nxt = PLACE_RE.sub(_repl, prev)
+    parts = _split_by_spans(prev, spans)
+    out_chunks: list[str] = []
+    for i, w in enumerate(words):
+        out_chunks.append(parts[i])
+        out_chunks.append(w)
+    out_chunks.append(parts[-1])
+    nxt = "".join(out_chunks)
     return nxt if leftover_count(nxt) < leftover_count(prev) else None
 
 
 def accept_restore(prev: str, nxt: str) -> str | None:
-    """Verify a full-line restore string matches `prev` everywhere outside slot spans."""
+    """Verify a full-line restore string matches `prev` everywhere outside unprotected slot spans."""
     t = nxt.replace("\r", "").rstrip()
     if not t or t == prev:
         return None
-    parts = PLACE_RE.split(prev)
+    spans = _unprotected_placeholder_spans(prev)
+    if not spans:
+        return None
+    parts = _split_by_spans(prev, spans)
     if len(parts) < 2:
         return None
     extracted: list[str] = []
@@ -206,21 +404,29 @@ def restore_known_slots(
     skip_lines: set[int] | None = None,
     llm_fill: Callable[[str, str], str] | None = None,
     *,
-    max_llm_lines: int = 120,
+    max_llm_lines: int | None = None,
+    stats_out: dict[str, Any] | None = None,
 ) -> list[EditOp]:
     """Produce slot-level EditOps (`op="sub"`, `tier="harmony"`) for `**` / `〇〇` placeholders.
 
     Only generates edits for unambiguous dictionary hits (plus optional batched slot-only LLM fills).
+    When `max_llm_lines` is `None` (default), all candidate lines are processed without silent truncation.
     """
     skip = skip_lines or set()
     edits: list[EditOp] = []
-    llm_candidates: list[tuple[int, str, list[tuple[int, int]]]] = []
+    all_llm_candidates: list[tuple[int, str, list[tuple[int, int]]]] = []
+    uncovered_slot_lines = 0
 
     for line_num, line in enumerate(lines, start=1):
         if line_num in skip or classify_line(line) != "fill":
             continue
-        # Step 1: Deterministic known pattern matches -> emit exact slot EditOps
-        covered_slots: set[int] = set()
+        unprotected_spans = _unprotected_placeholder_spans(line)
+        if not unprotected_spans:
+            continue
+        unprotected_set = set(unprotected_spans)
+
+        # Step 1: Collect ALL deterministic known pattern candidates; only auto-approve when overlapping matches agree.
+        raw_candidates: list[tuple[int, int, str]] = []
         for pat, full_repl in KNOWN_RESTORE_PATTERNS:
             for m in pat.finditer(line):
                 sub_match = PLACE_RE.search(m.group())
@@ -228,87 +434,126 @@ def restore_known_slots(
                     continue
                 slot_start = m.start() + sub_match.start()
                 slot_end = m.start() + sub_match.end()
+                if (slot_start, slot_end) not in unprotected_set:
+                    continue
                 prefix_len = sub_match.start()
                 suffix_len = len(m.group()) - sub_match.end()
                 fill_word = full_repl[prefix_len : len(full_repl) - suffix_len if suffix_len else None]
                 if not is_fill_word(fill_word):
                     continue
-                edits.append(
-                    EditOp(
-                        line=line_num,
-                        start=slot_start,
-                        end=slot_end,
-                        op="sub",
-                        before=line[slot_start:slot_end],
-                        after=fill_word,
-                        tier="harmony",
-                        reason="known_harmony_patch",
-                        source="rule:harmony_restore",
-                        status="approved",
-                    )
+                raw_candidates.append((slot_start, slot_end, fill_word))
+
+        covered_slots: set[tuple[int, int]] = set()
+        for slot_start, slot_end, fill_word in raw_candidates:
+            if (slot_start, slot_end) in covered_slots:
+                continue
+            overlapping = [
+                cand for cand in raw_candidates if _spans_overlap(slot_start, slot_end, cand[0], cand[1])
+            ]
+            # Fail closed on conflicting overlapping templates: leave slot uncovered for LLM instead of picking arbitrarily.
+            if any(cand != (slot_start, slot_end, fill_word) for cand in overlapping):
+                continue
+            edits.append(
+                EditOp(
+                    line=line_num,
+                    start=slot_start,
+                    end=slot_end,
+                    op="sub",
+                    before=line[slot_start:slot_end],
+                    after=fill_word,
+                    tier="harmony",
+                    reason="known_harmony_patch",
+                    source="rule:harmony_restore",
+                    status="approved",
                 )
-                covered_slots.add(slot_start)
+            )
+            covered_slots.add((slot_start, slot_end))
 
-        # Collect remaining uncovered slots if llm_fill is provided
-        if llm_fill is not None:
-            rem_slots = [(m.start(), m.end()) for m in PLACE_RE.finditer(line) if m.start() not in covered_slots]
-            if rem_slots and len(llm_candidates) < max_llm_lines:
-                llm_candidates.append((line_num, line, rem_slots))
+        # Track remaining uncovered slots even when llm_fill is None
+        rem_slots = [
+            (st, en)
+            for st, en in unprotected_spans
+            if not any(_spans_overlap(st, en, cs, ce) for cs, ce in covered_slots)
+        ]
+        if rem_slots:
+            uncovered_slot_lines += 1
+            if llm_fill is not None:
+                all_llm_candidates.append((line_num, line, rem_slots))
 
-    # Optional batched slot-only LLM fill with book pattern caching
+    candidate_lines = len(all_llm_candidates)
+    if max_llm_lines is not None:
+        cap = max(0, int(max_llm_lines))
+        llm_candidates = all_llm_candidates[:cap]
+        truncated_lines = max(0, candidate_lines - len(llm_candidates))
+    else:
+        llm_candidates = all_llm_candidates
+        truncated_lines = 0
+
+    processed_lines = 0
+    failed_batches = 0
+    rejected_fills = 0
+
+    # Optional batched slot-only LLM fill
     if llm_fill is not None and llm_candidates:
         sys_prompt = (
             "你是中文网文被屏蔽词还原器。每行用 ⟦SLOTk⟧ 标出了被平台打码成 ** 或 〇〇 的位置。\n"
             "请结合上下文，为每个槽位输出 1 个 1~4 字最准确的简体汉字还原词。不要输出整句。\n"
             "严格输出 JSON，每行有几个 ⟦SLOT⟧ 槽位就输出几个词（键为 \"L行号\"）：{\"L行号\":[\"词1\",...]}"
         )
-        pattern_cache: dict[str, str] = {}
         batch_size = 20
         for b_start in range(0, len(llm_candidates), batch_size):
             batch = llm_candidates[b_start : b_start + batch_size]
             prompt_items = []
             for ln, line, slots in batch:
-                ctx_prev = lines[ln - 2].strip() if ln >= 2 else ""
+                ctx_prev = _sanitize_ctx_text(lines[ln - 2])[:60] if ln >= 2 else ""
                 # Tag slots
                 marked = []
                 cur = 0
                 for si, (st, en) in enumerate(slots, start=1):
-                    marked.append(line[cur:st])
+                    marked.append(line[cur:st].replace("⟦", "〖").replace("⟧", "〗"))
                     marked.append(f"⟦SLOT{si}⟧")
                     cur = en
-                marked.append(line[cur:])
-                prompt_items.append(f"[ctx] {ctx_prev[:60]}\n[L{ln}] {''.join(marked)}")
+                marked.append(line[cur:].replace("⟦", "〖").replace("⟧", "〗"))
+                prompt_items.append(f"[ctx] {ctx_prev}\n[L{ln}] {_sanitize_ctx_text(''.join(marked), escape_markers=False)}")
             try:
                 raw = llm_fill(sys_prompt, "\n".join(prompt_items))
             except RouterConfigError:
                 raise
             except Exception:
+                failed_batches += 1
+                continue
+            if not isinstance(raw, str):
+                failed_batches += 1
                 continue
             s = raw.strip()
             lo, hi = s.find("{"), s.rfind("}")
-            if lo >= 0 and hi > lo:
-                try:
-                    parsed = json.loads(s[lo : hi + 1])
-                except Exception:
-                    parsed = {}
-            else:
-                parsed = {}
+            if lo < 0 or hi <= lo:
+                failed_batches += 1
+                continue
+            try:
+                parsed = json.loads(s[lo : hi + 1])
+            except Exception:
+                failed_batches += 1
+                continue
             if not isinstance(parsed, dict):
-                parsed = {}
+                failed_batches += 1
+                continue
 
+            batch_missing = 0
             for ln, line, slots in batch:
                 fills = parsed.get(f"L{ln}")
                 if fills is None:
                     fills = parsed.get(str(ln))
                 if not isinstance(fills, list) or len(fills) < len(slots):
+                    batch_missing += 1
                     continue
+                line_accepted = 0
                 for (st, en), word in zip(slots, fills):
                     w = str(word).strip()
                     left = line[max(0, st - 2) : st]
                     right = line[en : en + 2]
                     if is_fill_word(w) and not _is_stacked_fill(w, left, right) and not _is_banned_fill(w, left):
-                        pattern_key = f"{left}{line[st:en]}{right}"
-                        pattern_cache.setdefault(pattern_key, w)
+                        line_accepted += 1
                         edits.append(
                             EditOp(
                                 line=ln,
@@ -324,5 +569,30 @@ def restore_known_slots(
                                 confidence=0.85,
                             )
                         )
+                    else:
+                        rejected_fills += 1
+                if line_accepted == len(slots):
+                    processed_lines += 1
+            if batch_missing > 0:
+                failed_batches += 1
+
+    if stats_out is not None:
+        stats_out.update(
+            {
+                "candidate_lines": candidate_lines,
+                "uncovered_slot_lines": uncovered_slot_lines,
+                "processed_lines": processed_lines,
+                "truncated_lines": truncated_lines,
+                "failed_batches": failed_batches,
+                "rejected_fills": rejected_fills,
+                "incomplete": bool(
+                    failed_batches > 0
+                    or truncated_lines > 0
+                    or rejected_fills > 0
+                    or processed_lines < candidate_lines
+                    or (llm_fill is None and uncovered_slot_lines > 0)
+                ),
+            }
+        )
 
     return edits

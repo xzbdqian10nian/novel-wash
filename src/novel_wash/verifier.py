@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Sequence
+
+from .contracts import ProtectionSpan, ProtectionStrength
 
 from .edit_log import EditOp, apply_edits_to_line, chapter_heading_prefix_end, is_chapter_heading
 from .inline_rules import YUEYI_NOISE_CHAR_RE, DirtyLineTask
@@ -27,6 +30,7 @@ def verify_line_decisions(
     primary_family: str | None = None,
     secondary_family: str | None = None,
     proper_nouns: set[str] | None = None,
+    protections: Sequence[ProtectionSpan] | None = None,
 ) -> LineVerificationOutcome:
     """Verify numbered-candidate deletion decisions point-by-point with partial acceptance.
 
@@ -71,6 +75,8 @@ def verify_line_decisions(
         and p_fam != s_fam
     )
 
+    hard_spans = [s for s in (protections or ())
+                  if s.line == task.line_num - 1 and s.strength == ProtectionStrength.HARD]
     for cid in sorted(primary_del_cids):
         site = cand_by_id.get(cid)
         if site is None:
@@ -81,6 +87,7 @@ def verify_line_decisions(
         if (
             site.orig_start < 0
             or site.orig_end > len(task.orig_line)
+            or any(site.orig_start < s.end and s.start < site.orig_end for s in hard_spans)
             or site.orig_start < prefix_end
             or task.orig_line[site.orig_start : site.orig_end] != site.char
         ):

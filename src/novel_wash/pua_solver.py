@@ -10,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
@@ -74,9 +76,19 @@ def _source_pua_fingerprint(
     return h.hexdigest()
 
 
+def _is_pua_char(ch: str) -> bool:
+    return isinstance(ch, str) and len(ch) == 1 and 0xE000 <= ord(ch) <= 0xF8FF
+
+
+def _escape_prompt_delimiters(text: str) -> str:
+    return text.replace("⟦", "〖").replace("⟧", "〗")
+
+
 def _is_valid_bijection(cmap: dict[str, str]) -> bool:
+    if any(not _is_pua_char(k) for k in cmap):
+        return False
     vals = list(cmap.values())
-    if any(len(v) != 1 or not ("\u4e00" <= v <= "\u9fff") for v in vals):
+    if any(not isinstance(v, str) or len(v) != 1 or not ("\u4e00" <= v <= "\u9fff") for v in vals):
         return False
     return len(set(vals)) == len(vals)
 
@@ -132,7 +144,7 @@ def _collect_contexts(
                 elif "\ue000" <= ch <= "\uf8ff":
                     snippet_chars.append("□")
                 else:
-                    snippet_chars.append(ch)
+                    snippet_chars.append(_escape_prompt_delimiters(ch))
             snippet = "".join(snippet_chars)
             if len(snippet) > 90:
                 pos = snippet.find("⟦?⟧")
@@ -175,8 +187,27 @@ def _render_tag_line(line: str, char_map: dict[str, str], *, highlight_cp: str |
         elif "\ue000" <= ch <= "\uf8ff":
             parts.append(f"[{ord(ch):04X}]")
         else:
-            parts.append(ch)
+            parts.append(_escape_prompt_delimiters(ch))
     return "".join(parts)
+
+
+def _write_cache_atomic(path: Path, payload: dict[str, Any]) -> None:
+    """Persist PUA cache JSON atomically via temp file + fsync + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".pua_tmp_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tf:
+            tf.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+            tf.flush()
+            os.fsync(tf.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _local_jieba_score(
@@ -186,30 +217,55 @@ def _local_jieba_score(
     char_map: dict[str, str],
     total_count: int,
 ) -> float:
-    """Estimate bigram/word coherence gain when assigning `cp -> candidate_char`."""
+    """Estimate bigram/word coherence gain ONLY at exact indices where `line[i] == cp`."""
+    if not candidate_char or len(candidate_char) != 1 or not ("\u4e00" <= candidate_char <= "\u9fff"):
+        return 0.0
     test_map = dict(char_map)
     test_map[cp] = candidate_char
     sample_lines = lines_by_cp.get(cp, [])[:10]
     if not sample_lines:
         return 0.0
     hits = 0
+    valid_windows = 0
     for line in sample_lines:
-        rendered = _render_tag_line(line, test_map)
-        idx = 0
-        while True:
-            pos = rendered.find(candidate_char, idx)
-            if pos < 0:
-                break
-            lo = max(0, pos - 4)
-            hi = min(len(rendered), pos + 5)
-            frag = "".join(c for c in rendered[lo:hi] if "\u4e00" <= c <= "\u9fff")
-            if frag:
-                for w in jieba.cut(frag):
-                    if len(w) >= 2 and candidate_char in w and jieba.get_FREQ(w, 0) > 0:
+        n = len(line)
+        for i, ch in enumerate(line):
+            if ch != cp:
+                continue
+            left_chars: list[str] = []
+            for k in range(i - 1, max(-1, i - 5), -1):
+                raw_c = line[k]
+                dec_c = test_map.get(raw_c, raw_c) if ("\ue000" <= raw_c <= "\uf8ff") else raw_c
+                if len(dec_c) == 1 and "\u4e00" <= dec_c <= "\u9fff":
+                    left_chars.append(dec_c)
+                else:
+                    break
+            left_chars.reverse()
+
+            right_chars: list[str] = []
+            for k in range(i + 1, min(n, i + 5)):
+                raw_c = line[k]
+                dec_c = test_map.get(raw_c, raw_c) if ("\ue000" <= raw_c <= "\uf8ff") else raw_c
+                if len(dec_c) == 1 and "\u4e00" <= dec_c <= "\u9fff":
+                    right_chars.append(dec_c)
+                else:
+                    break
+
+            target_pos = len(left_chars)
+            frag = "".join(left_chars) + candidate_char + "".join(right_chars)
+            if len(frag) >= 2:
+                valid_windows += 1
+            cur = 0
+            for w in jieba.cut(frag):
+                w_end = cur + len(w)
+                if cur <= target_pos < w_end:
+                    if len(w) >= 2 and jieba.get_FREQ(w, 0) > 0:
                         hits += len(w)
-                        break
-            idx = pos + 1
-    freq_bonus = 0.25 if (total_count >= 50 and candidate_char in _TOP_ZH_FREQ_BONUS) else 0.0
+                    break
+                cur = w_end
+    if hits == 0 and valid_windows == 0:
+        return 0.0
+    freq_bonus = 0.25 if (valid_windows > 0 and total_count >= 50 and candidate_char in _TOP_ZH_FREQ_BONUS) else 0.0
     return (hits / len(sample_lines)) + freq_bonus
 
 
@@ -429,7 +485,7 @@ def _render_kwic_contexts(
                 out.append("□")
                 unresolved += 1
             else:
-                out.append(ch)
+                out.append(_escape_prompt_delimiters(ch))
         cands.append((unresolved, "".join(out)))
     cands.sort(key=lambda x: x[0])
     seen: set[str] = set()
@@ -722,11 +778,13 @@ def _polish_pua_map_globally(
         rendered_slice = []
         for s in sl:
             if not PUA_RE.search(s):
-                rendered_slice.append(s)
+                rendered_slice.append(_escape_prompt_delimiters(s))
             else:
                 rendered_slice.append(
                     "".join(
-                        f"{cur_map.get(ch, '?')}[{ord(ch):04X}]" if ("\ue000" <= ch <= "\uf8ff") else ch
+                        f"{cur_map.get(ch, '?')}[{ord(ch):04X}]"
+                        if ("\ue000" <= ch <= "\uf8ff")
+                        else _escape_prompt_delimiters(ch)
                         for ch in s
                     )
                 )
@@ -765,7 +823,9 @@ def _polish_pua_map_globally(
         s_item = str(item).strip()
         m_u = re.match(r"U\+([0-9A-Fa-f]{4,6}):(.+)$", s_item)
         if m_u and m_u.group(2) != "unmapped":
-            prior_by_cp.setdefault(chr(int(m_u.group(1), 16)), []).append(s_item)
+            cp_int = int(m_u.group(1), 16)
+            if 0 <= cp_int <= 0x10FFFF:
+                prior_by_cp.setdefault(chr(cp_int), []).append(s_item)
 
     for cp in ordered_cps:
         if cp not in cur_map:
@@ -939,14 +999,11 @@ def solve_pua_cipher(
     fp = _fingerprint_codepoints(ordered_cps)
     src_fp = _source_pua_fingerprint(lines, ordered_cps, counts)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    exact_cache_path = cache_dir / f"pua_map_{fp}_{src_fp[:8]}.json"
-    legacy_cache_path = cache_dir / f"pua_map_{fp}.json"
+    exact_cache_path = cache_dir / f"pua_map_{fp}_{src_fp[:16]}.json"
+    compat_cache_path = cache_dir / f"pua_map_{fp}_{src_fp[:8]}.json"
 
     coh_before = _lexicon_coherence(lines)
-    cand_cache_paths = [exact_cache_path, legacy_cache_path]
-    for extra in sorted(cache_dir.glob(f"pua_map_{fp}_*.json")):
-        if extra not in cand_cache_paths:
-            cand_cache_paths.append(extra)
+    cand_cache_paths = [exact_cache_path, compat_cache_path]
 
     legacy_seed_map: dict[str, str] | None = None
     for cache_path in cand_cache_paths:
@@ -954,6 +1011,8 @@ def solve_pua_cipher(
             continue
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if not isinstance(cached, dict):
+                continue
         except Exception:
             continue
         cmap = cached.get("char_map", {})
@@ -963,17 +1022,20 @@ def solve_pua_cipher(
         if covered < len(ordered_cps) * 0.95:
             continue
         cached_src_fp = cached.get("source_fingerprint")
+        if cached_src_fp != src_fp:
+            continue
         decoded = _apply_map_to_lines(lines, cmap)
         coh_after = _lexicon_coherence(decoded)
         if coh_after <= coh_before + 0.15:
-            continue
-        if cached_src_fp != src_fp:
             continue
         # Upgrade legacy v1/v2/v3 real-book caches (>= 50 codepoints) through Pass 4 v4 global Hungarian polish
         if len(ordered_cps) > 50 and cached.get("cache_schema_version", 1) < 4 and llm_call is not None:
             legacy_seed_map = dict(cmap)
             continue
-        cached_uncertain = [str(x) for x in cached.get("uncertain", [])]
+        raw_unc = cached.get("uncertain", [])
+        if not isinstance(raw_unc, list):
+            continue
+        cached_uncertain = [str(x) for x in raw_unc]
         for cp in ordered_cps:
             if cp not in cmap:
                 tag = f"U+{ord(cp):04X}:unmapped"
@@ -1071,26 +1133,26 @@ def solve_pua_cipher(
                 total_pua, len(ordered_cps), char_map, [], False, coh_before, coh_after, uncertain
             )
         if len(char_map) >= len(ordered_cps) * 0.95:
-            exact_cache_path.write_text(
-                json.dumps(
-                    {
-                        "fingerprint": fp,
-                        "source_fingerprint": src_fp,
-                        "unique_codepoints": len(ordered_cps),
-                        "total_pua": total_pua,
-                        "jieba_ratio_before": coh_before,
-                        "jieba_ratio_after": coh_after,
-                        "char_map": char_map,
-                        "codepoint_hex_map": {f"U+{ord(k):04X}": v for k, v in char_map.items()},
-                        "uncertain": uncertain,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                )
-                + "\n",
-                encoding="utf-8",
+            _write_cache_atomic(
+                exact_cache_path,
+                {
+                    "fingerprint": fp,
+                    "source_fingerprint": src_fp,
+                    "unique_codepoints": len(ordered_cps),
+                    "total_pua": total_pua,
+                    "jieba_ratio_before": coh_before,
+                    "jieba_ratio_after": coh_after,
+                    "char_map": char_map,
+                    "codepoint_hex_map": {f"U+{ord(k):04X}": v for k, v in char_map.items()},
+                    "uncertain": uncertain,
+                },
             )
-        edits = _build_pua_edits(lines, char_map, source=f"pua_solver:{primary_model or 'llm'}")
+        edits = _build_pua_edits(
+            lines,
+            char_map,
+            source=f"pua_solver:{primary_model or 'llm'}",
+            exclude_cps=_uncertain_codepoints(uncertain),
+        )
         return PuaSolveResult(total_pua, len(ordered_cps), char_map, edits, False, coh_before, coh_after, uncertain)
 
     # Full paragraph-context iterative bijective solver
@@ -1297,25 +1359,20 @@ def solve_pua_cipher(
         )
 
     if len(char_map) >= len(ordered_cps) * 0.95:
-        exact_cache_path.write_text(
-            json.dumps(
-                {
-                    "cache_schema_version": 4,
-                    "fingerprint": fp,
-                    "source_fingerprint": src_fp,
-                    "unique_codepoints": len(ordered_cps),
-                    "total_pua": total_pua,
-                    "jieba_ratio_before": coh_before,
-                    "jieba_ratio_after": coh_after,
-                    "char_map": char_map,
-                    "codepoint_hex_map": {f"U+{ord(k):04X}": v for k, v in char_map.items()},
-                    "uncertain": uncertain,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
+        _write_cache_atomic(
+            exact_cache_path,
+            {
+                "cache_schema_version": 4,
+                "fingerprint": fp,
+                "source_fingerprint": src_fp,
+                "unique_codepoints": len(ordered_cps),
+                "total_pua": total_pua,
+                "jieba_ratio_before": coh_before,
+                "jieba_ratio_after": coh_after,
+                "char_map": char_map,
+                "codepoint_hex_map": {f"U+{ord(k):04X}": v for k, v in char_map.items()},
+                "uncertain": uncertain,
+            },
         )
 
     edits = _build_pua_edits(
@@ -1341,7 +1398,9 @@ def _uncertain_codepoints(uncertain: list[str]) -> set[str]:
     for item in uncertain:
         m = re.match(r"U\+([0-9A-Fa-f]{4,6})\b", str(item).strip())
         if m:
-            out.add(chr(int(m.group(1), 16)))
+            cp_int = int(m.group(1), 16)
+            if 0 <= cp_int <= 0x10FFFF:
+                out.add(chr(cp_int))
     return out
 
 
@@ -1358,7 +1417,10 @@ def _build_pua_edits(
         if not PUA_RE.search(line):
             continue
         for i, ch in enumerate(line):
-            if ch in char_map and ch not in excluded:
+            if _is_pua_char(ch) and ch in char_map and ch not in excluded:
+                val = char_map[ch]
+                if not (isinstance(val, str) and len(val) == 1 and "\u4e00" <= val <= "\u9fff"):
+                    continue
                 edits.append(
                     EditOp(
                         line=line_num,
@@ -1366,7 +1428,7 @@ def _build_pua_edits(
                         end=i + 1,
                         op="sub",
                         before=ch,
-                        after=char_map[ch],
+                        after=val,
                         tier="pua",
                         reason=f"pua_decode:U+{ord(ch):04X}",
                         source=source,

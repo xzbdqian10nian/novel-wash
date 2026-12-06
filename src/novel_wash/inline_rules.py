@@ -31,21 +31,31 @@ CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+")
 # Word-internal anti-censor markers between two CJK characters
 WORD_INTERNAL_CENSOR_RE = re.compile(r"(?<=[\u4e00-\u9fff\u3400-\u4dbf])[\^`](?=[\u4e00-\u9fff\u3400-\u4dbf])")
 
-# Invisible / Bidi format chars (preserve \u200d ZWJ only when joining two emoji)
+# Invisible / Bidi format chars (preserve \u200d ZWJ when joining emoji / misc symbols / dingbats)
+_EMOJI_ZWJ_NEIGHBOR = r"\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F"
 YUEYI_INVISIBLE_RE = re.compile(
     r"[\u200b-\u200c\u200e-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u034f\u061c\u180e\u0337]|"
-    r"(?<![\U0001F300-\U0001FAFF])\u200d|\u200d(?![\U0001F300-\U0001FAFF])"
+    rf"(?<![{_EMOJI_ZWJ_NEIGHBOR}])\u200d|\u200d(?![{_EMOJI_ZWJ_NEIGHBOR}])"
 )
 
-# Exotic non-CJK homoglyph & math-alnum anchors that never appear legitimately in Chinese web novels
+# Exotic non-CJK homoglyph & math-alnum anchors that never appear legitimately in Chinese web novels.
+# Keeps non-pinyin Latin Extended-A/B digit lookalikes (e.g. Ƨ ƽ Ƽ Ʒ Ȝ Ȣ Ƅ ǝ ƒ ı), while excluding
+# Chinese Pinyin tone letters (āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüńňǹḿ + uppercase + ɑɡ), Greek (\u0370-\u03ff),
+# and Roman numerals (\u2160-\u2188).
+_EXOTIC_NON_PINYIN_LATIN_EXT = (
+    r"\u0102-\u0111\u0114-\u0119\u011c-\u0129\u012c-\u0142\u0145-\u0146"
+    r"\u0149-\u014b\u014e-\u0169\u016c-\u01cc\u01dd-\u01f7\u01fa-\u0250"
+    r"\u0252-\u0260\u0262-\u02af"
+)
+_EXOTIC_LATIN_EXT_ADDL = r"\u1d00-\u1e3d\u1e40-\u1eff"
+
 YUEYI_HARD_ANCHOR_RE = re.compile(
-    r"(?:[\U0001d400-\U0001d7ff\U00010280-\U0001034f"
-    r"\u0100-\u024f\u0250-\u02af\u0488\u0489\u0500-\u05ff\u10a0-\u10ff"
-    r"\u1200-\u16ff\u19d0-\u19df\u1d00-\u1eff\u1f00-\u1fff"
-    r"\u2113\u212f\u2160-\u2188\u2205\u2206\u2373\u2474-\u24ff\u2776-\u2793"
-    r"\u3021-\u302f\u3036\u303b\ua720-\uabbf]|"
-    r"(?<![\u0400-\u04ff])[\u0400-\u04ff]{1,2}(?![\u0400-\u04ff])|"
-    r"[\u0370-\u03ff](?!粒子|射线|衰变|波|值|蛋白|函数))"
+    rf"(?:[\U0001d400-\U0001d7ff\U00010280-\U0001034f"
+    rf"{_EXOTIC_NON_PINYIN_LATIN_EXT}\u0488\u0489\u0500-\u05ff\u10a0-\u10ff"
+    rf"\u1200-\u16ff\u19d0-\u19df{_EXOTIC_LATIN_EXT_ADDL}"
+    rf"\u2113\u212f\u2205\u2206\u2373\u2474-\u24ff\u2776-\u2793"
+    rf"\u3021-\u302f\u3036\u303b\ua720-\uabbf]|"
+    r"(?<![\u0400-\u04ff])[\u0400-\u04ff]{1,2}(?![\u0400-\u04ff]))"
 )
 
 # Union pattern for backward-compatible callers and taint checks
@@ -54,21 +64,32 @@ YUEYI_NOISE_CHAR_RE = re.compile(
 )
 YUEYI_BRAND_AD_RE = re.compile(
     r"-?月[^\u4e00-\u9fff\r\n]{0,5}漪[^\u4e00-\u9fff\r\n]{0,5}首[^\u4e00-\u9fff\r\n]{0,5}发[&@#%^*!！]*|"
-    r"(?:月|栎|悦|玥|越|阅)[·\-_~`^/]{0,2}(?:漪|怡|椅)"
+    r"月漪|月椅|"
+    r"(?:月|栎|悦|玥|越|阅)(?:[·\-_~/]{1,2}|[·\-_~`^/]{2})(?:漪|怡|椅)|"
+    r"(?:月|栎|悦|玥|越|阅)[`^](?:漪|椅)"
 )
-YUEYI_DIRTY_BRAND_RE = re.compile(r"月漪|栎怡|悦怡|玥漪|越漪|月椅|阅[·\-_~]?[漪怡]|亻尔|衤三")
+YUEYI_DIRTY_BRAND_RE = re.compile(r"月漪|月椅|阅[·\-_~`^/]{1,2}[漪怡]|亻尔|衤三")
+_LOWERCASE_2LETTER_ACRONYM_NOISE = {
+    "ok", "id", "ip", "tv", "hr", "pk", "mv", "cg", "pv", "hp", "mp", "qq", "ai",
+}
 SAFE_LATIN_SPAN_RE = re.compile(
-    r"(?:T恤|S形|X光|san值|SAN值|维他命[A-Za-z]|[A-Z]级|[A-Z]超|[A-Z]型|"
-    r"(?<![A-Za-z])(?:Debuff|BUFF|iPhone|iPad|Android|Mr|Mrs|Ms|Dr|Prof|G1|G2|G3|NBA|CPU|GPU|API|BOSS|NPC|VIP|MVP|XPS?|C\+\+|K-12)(?![A-Za-z]))",
-    re.I,
+    r"(?:"
+    r"[A-Za-z]*[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüńňǹḿĀÁǍÀĒÉĚÈĪÍǏÌŌÓǑÒŪÚǓÙǕǗǙǛÜŃŇǸḾɑɡ][A-Za-z]*|"
+    r"(?<![A-Za-z])[A-Z](?:语言|盘|病毒|超|级|型|血型|罩杯|股|轮|站|座|区|栋|班|组|队|类|款|版|面|端|口|线|片|药|剂|针|菌|毒|星|城|市|国|省|号)|"
+    r"(?<![A-Za-z])(?:T恤|S形|X光|(?i:san值))|"
+    r"(?:维他命|维生素)[A-Za-z]\d{0,2}|"
+    r"(?<![A-Za-z])(?:OK|ID|IP|TV|HR|PK|MV|CG|PV|HP|MP|QQ|AI|DNA|RNA|CPU|GPU|USB|KTV|ATM|ICU|CEO|APP|BGM|NPC|VIP|BOSS|MVP|EXP|NBA|API|BUFF|XPS?|G[1-3]|5G|4G|3D|2D)(?![A-Za-z])|"
+    r"(?<![A-Za-z])(?:(?i:Wi-?Fi|Lv\.?\d+|Debuff|Buff|iPhone|iPad|Android)|Mr|Mrs|Ms|Dr|Prof|C\+\+|K-12)(?![A-Za-z])"
+    r")"
 )
-TAG_LIST_LINE_RE = re.compile(r"^(?:[\u4e00-\u9fff\w？?…]+(?:\|[\u4e00-\u9fff\w？?…]+){3,})$")
+TAG_LIST_LINE_RE = re.compile(r"^(?:[\u4e00-\u9fff\u3400-\u4dbf\w？?…]+(?:\|[\u4e00-\u9fff\u3400-\u4dbf\w？?…]+){2,})$")
 
 # Valid simplified & traditional words that happen to overlap TIER_R_WATERMARK_CJK
-_SIMPLIFIED_LEXICON_TIER_R = set("壹贰叁肆伍柒捌玖鸸熘陸靈夢爾")
+_SIMPLIFIED_LEXICON_TIER_R = set("壹贰叁肆伍柒捌玖鸸熘陸靈夢爾蹴澪诌逡麇镏岜囷")
 _TRAD_VARIANT_TIER_R = set("壹貳贰叁叄肆伍陸柒捌玖靈夢爾飼傘鷗")
+# Strictly unambiguous non-prose garbage CJK allowed for standalone Pass 2 deletion (never names/idioms/lexical/traditional prose)
 _STRICT_NON_NAME_SOUP_CJK = set(
-    "亻氿紦帬羣裠厁阾镹陾宭踆玐儛叄罒俬熘峮氵彡児侕箘囷岜麇邬轳鹨衤弌弍覇锍诌鏾镏栮翏逡"
+    "亻氿紦帬羣裠厁阾镹陾宭踆玐儛罒俬峮氵彡児侕箘轳鹨衤弌弍覇锍鏾栮翏"
 )
 
 
@@ -129,6 +150,11 @@ TIER_R_WATERMARK_CJK = set(
     "亻氿紦帬羣裠澪厁阾镹陾宭踆玐儛叄罒俬熘峮氵彡児侕箘囷鸸岜麇邬轳鹨衤弌弍覇锍诌"
     "捌玖壹貳贰叁叄肆伍陸柒靈夢爾飼鏾镏蹴鷗傘栮翏逡"
 )
+# Standalone Pass 2 rule deletion is strictly limited to unambiguous non-prose garbage glyphs.
+# Ambiguous name/idiom/traditional chars (伍/肆/柒/捌/玖/壹/贰/叁/陸/靈/夢/爾/蹴/鷗/傘/飼/澪 etc.)
+# are NEVER auto-deleted standalone in Pass 2; they are routed only as LLM candidates on dirty lines.
+_PASS2_STANDALONE_TIER_R = _STRICT_NON_NAME_SOUP_CJK
+_AMBIGUOUS_TIER_R_CJK = TIER_R_WATERMARK_CJK - _PASS2_STANDALONE_TIER_R
 
 # Everyday simplified characters that happen to overlap watermark homophones;
 # always verify them under Tier-C consensus rather than single-model Tier-N.
@@ -140,8 +166,10 @@ PROTECT_WORDS = {
     "灵魂", "生灵", "精灵", "机灵", "灵光", "威灵", "灵敏", "灵气", "灵力",
     "猛然", "猛地", "猛烈", "猛兽", "猛扑",
     "做梦", "梦境", "梦见", "梦里", "梦想", "噩梦", "美梦", "梦魇", "梦话", "春梦", "旧梦", "入梦", "发梦", "托梦", "圆梦", "如梦", "好梦", "梦到", "梦中",
-    "队伍", "入伍", "行伍", "军伍", "配伍", "落伍", "退伍", "为伍", "伍长", "酒肆", "茶肆", "市肆", "商肆",
+    "队伍", "入伍", "行伍", "军伍", "配伍", "落伍", "退伍", "为伍", "伍长", "伍大人", "酒肆", "茶肆", "市肆", "商肆",
     "肆意妄为", "肆无忌惮", "大肆", "放肆", "肆意", "肆虐",
+    "壹号", "贰号", "叁号", "肆号", "伍号", "陆号", "柒号", "捌号", "玖号", "陆月怡", "月怡",
+    "胡诌", "逡巡", "麇集", "镏金",
     "鸸鹋", "滴熘熘", "酸熘熘", "灰熘熘", "滑熘熘", "直熘熘", "圆熘熘", "黑熘熘", "光熘熘",
     "败犬", "三条", "一起", "起来", "冷静", "群体", "群聊", "群众", "人群", "一蹴而就",
     "以前", "以后", "伊始", "零点", "零食", "零件", "零碎", "零星", "零下",
@@ -210,11 +238,109 @@ def _looks_like_group_tail(tail: str) -> bool:
     return False
 
 
-def _line_corruption_evidence(orig_line: str, shadow: ShadowLine) -> int:
-    """Count independent inline anti-censor corruption signals on a single line."""
+_STRICT_FIN_NUMERALS = set("壹貳贰叁叄肆伍陸柒捌玖")
+_ALL_FIN_NUMERALS = _STRICT_FIN_NUMERALS | {"陆", "零", "〇"}
+_FIN_CURRENCY_UNITS = set("拾佰仟万亿元圆角分块")
+_FIN_ATOM_RE = re.compile(
+    r"[壹貳贰叁叄肆伍陸陆柒捌玖零〇0-9０-９\u2460-\u24ff\u2776-\u2793\u3021-\u3029群裙羣峮裠]+"
+)
+_FIN_SEP_RE = re.compile(r"[·\-_~`^/|()（）:：,，\s]{1,2}")
+_PLAIN_DIGIT_ATOM_RE = re.compile(r"^[0-9０-９]+$")
+_FIN_BOUNDARY_SEPS = frozenset(",， \t\u3000()（）")
+
+
+def _is_uppercase_chinese_year(line: str, st: int, en: int) -> bool:
+    return (
+        en - st == 4
+        and en < len(line)
+        and line[en] == "年"
+        and all(c in _ALL_FIN_NUMERALS for c in line[st:en])
+    )
+
+
+def _find_financial_numeral_runs(line: str, prefix_end: int, tail_end: int) -> list[tuple[int, int, int]]:
+    """Find contiguous watermark runs with >=3 financial numerals (never human names, years, or adjacent prose numbers)."""
+    seg = line[prefix_end:tail_end]
+    if not any(c in _STRICT_FIN_NUMERALS for c in seg):
+        return []
+    raw_atoms = [(prefix_end + m.start(), prefix_end + m.end()) for m in _FIN_ATOM_RE.finditer(seg)]
+    if not raw_atoms:
+        return []
+
+    # Recognize protected 4-char uppercase Chinese years followed by `年` BEFORE adjacent-atom grouping,
+    # also splitting a realistic 1xxx/2xxx year suffix glued directly onto a longer atom (e.g. `壹贰叁肆壹玖玖陆年`).
+    atoms: list[tuple[int, int, bool]] = []
+    for a_st, a_en in raw_atoms:
+        if _is_uppercase_chinese_year(line, a_st, a_en):
+            atoms.append((a_st, a_en, True))
+        elif (
+            a_en - a_st > 4
+            and line[a_en - 4] in ("壹", "贰", "貳")
+            and _is_uppercase_chinese_year(line, a_en - 4, a_en)
+        ):
+            atoms.append((a_st, a_en - 4, False))
+            atoms.append((a_en - 4, a_en, True))
+        else:
+            atoms.append((a_st, a_en, False))
+
+    # Group adjacent non-year atoms into candidate runs while never bridging:
+    # - across protected 4-char uppercase Chinese year atoms, or
+    # - ordinary Arabic/fullwidth numeric spans across commas (`,`/`，`), spaces, or parentheses (`()`/`（）`) in either direction.
+    groups: list[tuple[int, int]] = []
+    g_st: int | None = None
+    g_en = 0
+    prev_is_plain = False
+    for a_st, a_en, is_year in atoms:
+        if is_year:
+            if g_st is not None:
+                groups.append((g_st, g_en))
+                g_st = None
+            continue
+        cur_is_plain = bool(_PLAIN_DIGIT_ATOM_RE.fullmatch(line[a_st:a_en]))
+        if g_st is None:
+            g_st, g_en = a_st, a_en
+            prev_is_plain = cur_is_plain
+            continue
+        sep = line[g_en:a_st]
+        can_join = bool(_FIN_SEP_RE.fullmatch(sep)) and not (
+            (prev_is_plain or cur_is_plain) and any(ch in _FIN_BOUNDARY_SEPS for ch in sep)
+        )
+        if can_join:
+            g_en = a_en
+        else:
+            groups.append((g_st, g_en))
+            g_st, g_en = a_st, a_en
+        prev_is_plain = cur_is_plain
+    if g_st is not None:
+        groups.append((g_st, g_en))
+
+    runs: list[tuple[int, int, int]] = []
+    for st, en in groups:
+        # Protect 4-char uppercase Chinese years followed by `年` BEFORE trimming edge simplified `陆`
+        if _is_uppercase_chinese_year(line, st, en):
+            continue
+        # Trim edge simplified `陆` if glued to prose (e.g. `大陆壹贰叁肆` or `大陆壹玖玖陆年`)
+        while st < en and line[st] == "陆" and st > 0 and _is_cjk(line[st - 1]):
+            st += 1
+        if _is_uppercase_chinese_year(line, st, en):
+            continue
+        while en > st and line[en - 1] == "陆" and en < len(line) and _is_cjk(line[en]):
+            en -= 1
+        sub = line[st:en]
+        strict_fin_cnt = sum(1 for c in sub if c in _STRICT_FIN_NUMERALS)
+        if strict_fin_cnt < 3:
+            continue
+        if en < len(line) and line[en] in _FIN_CURRENCY_UNITS and strict_fin_cnt < 4:
+            continue
+        runs.append((st, en, strict_fin_cnt))
+    return runs
+
+
+def _line_corruption_evidence_parts(orig_line: str, shadow: ShadowLine) -> tuple[int, int]:
+    """Return (total_score, non_latin_score) of independent inline corruption signals."""
     stripped = orig_line.strip()
     if TAG_LIST_LINE_RE.match(stripped) and not YUEYI_NOISE_CHAR_RE.search(stripped):
-        return 0
+        return 0, 0
 
     s = shadow.text
     # Remove legitimate [正常词], kaomoji spans, and safe Latin tokens before scoring
@@ -231,14 +357,14 @@ def _line_corruption_evidence(orig_line: str, shadow: ShadowLine) -> int:
     is_trad = _is_traditional_line(orig_line, shadow)
     lex_mask = _lexicon_tier_r_mask(orig_line)
 
-    score = 0
+    non_latin_score = 0
     if YUEYI_HARD_ANCHOR_RE.search(orig_no_kaomoji) or YUEYI_INVISIBLE_RE.search(orig_no_kaomoji):
-        score += 3
+        non_latin_score += 3
     if YUEYI_BRAND_AD_RE.search(orig_line) or YUEYI_DIRTY_BRAND_RE.search(orig_line):
-        score += 3
+        non_latin_score += 3
     hard_between = len(re.findall(r"(?<=[\u4e00-\u9fff])[\^`{}\[\]|\\<>$#⊙∞∆∅⍳]+(?=[\u4e00-\u9fff])", s_check))
     if hard_between:
-        score += min(3, hard_between)
+        non_latin_score += min(3, hard_between)
     circled_between = sum(
         1
         for i, ch in enumerate(s_check)
@@ -246,17 +372,34 @@ def _line_corruption_evidence(orig_line: str, shadow: ShadowLine) -> int:
         and ((i > 0 and _is_cjk(s_check[i - 1])) or (i + 1 < len(s_check) and _is_cjk(s_check[i + 1])))
     )
     if circled_between:
-        score += min(3, circled_between)
-    rare_cnt = sum(
+        non_latin_score += min(3, circled_between)
+    strict_rare_cnt = sum(
         1
         for i, ch in enumerate(orig_line)
-        if ch in TIER_R_WATERMARK_CJK
+        if ch in _PASS2_STANDALONE_TIER_R and not lex_mask[i]
+    )
+    if strict_rare_cnt:
+        non_latin_score += min(4, strict_rare_cnt)
+    ambig_rare_cnt = sum(
+        1
+        for i, ch in enumerate(orig_line)
+        if ch in _AMBIGUOUS_TIER_R_CJK
         and not lex_mask[i]
         and not (is_trad and ch in _TRAD_VARIANT_TIER_R)
     )
-    if rare_cnt:
-        score += min(4, rare_cnt)
+    if ambig_rare_cnt:
+        # Ambiguous name/numeral/traditional chars alone can never push a clean line to ev >= 2
+        non_latin_score += 1
+    if any(cnt >= 4 for _, _, cnt in _find_financial_numeral_runs(orig_line, 0, len(orig_line))):
+        non_latin_score += 3
+    ascii_p_between = len(re.findall(r"(?<=[\u4e00-\u9fff])[;()\[\]{}](?=[\u4e00-\u9fff])", s_check))
+    if ascii_p_between:
+        non_latin_score += min(2, ascii_p_between)
+    if re.search(r"月椅|亻尔|衤三", orig_line):
+        non_latin_score += 2
+
     latin_between = 0
+    has_long_wm_pinyin = False
     for m in re.finditer(r"(?<=[\u4e00-\u9fff])[A-Za-z]{1,4}(?=[\u4e00-\u9fff])", s_check):
         tok = m.group()
         if tok.lower() in KEEP_ENGLISH_WORDS:
@@ -264,16 +407,25 @@ def _line_corruption_evidence(orig_line: str, shadow: ShadowLine) -> int:
         if len(tok) == 1 and (tok.islower() or s_check.count(tok) >= 2):
             latin_between += 1
         elif LATIN_WATERMARK_PINYIN_RE.match(tok):
-            # Single short pinyin token like 'san' needs ≥4 chars or another signal before triggering alone
-            latin_between += 2 if len(tok) >= 4 else 1
+            # Single short pinyin token like 'san' needs >=4 chars or another signal before triggering alone
+            if len(tok) >= 4:
+                has_long_wm_pinyin = True
+                latin_between += 2
+            else:
+                latin_between += 1
     if latin_between:
-        score += min(3, latin_between)
-    ascii_p_between = len(re.findall(r"(?<=[\u4e00-\u9fff])[;()\[\]{}](?=[\u4e00-\u9fff])", s_check))
-    if ascii_p_between:
-        score += min(2, ascii_p_between)
-    if re.search(r"月椅|亻尔|衤三", orig_line):
-        score += 2
-    return score
+        if non_latin_score == 0 and not has_long_wm_pinyin:
+            total_score = non_latin_score + 1
+        else:
+            total_score = non_latin_score + min(3, latin_between)
+    else:
+        total_score = non_latin_score
+    return total_score, non_latin_score
+
+
+def _line_corruption_evidence(orig_line: str, shadow: ShadowLine) -> int:
+    """Count independent inline anti-censor corruption signals on a single line."""
+    return _line_corruption_evidence_parts(orig_line, shadow)[0]
 
 
 def detect_simplified_majority(lines: list[str]) -> bool:
@@ -398,16 +550,17 @@ def _heading_protect_end(line: str) -> int:
 
 
 _UPPER_ALNUM_PROSE_RE = re.compile(r"(?<![A-Za-z0-9])(?:\d{1,2}[A-Z]{1,3}|[A-Z]{1,4}\d{1,4})(?![A-Za-z0-9])")
+_MATH_EXPONENT_SPAN_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]+|\([^()\r\n]{1,20}\))\^(?:-?[A-Za-z0-9]+|\([^()\r\n]{1,20}\))")
 
 
 def _protected_cluster_mask(line: str, prefix_end: int) -> list[bool]:
     mask = [False] * len(line)
     for k in range(min(prefix_end, len(line))):
         mask[k] = True
-    for km in _KAOMOJI_SPAN_RE.finditer(line):
-        if any(c in _KAOMOJI_HINT_CHARS for c in km.group()):
-            for k in range(km.start(), km.end()):
-                mask[k] = True
+    from .protections import find_kaomoji_spans
+
+    for st, en in find_kaomoji_spans(line):
+        mask[st:en] = [True] * (en - st)
     for dm in _DEC_UNIT_SPAN_RE.finditer(line):
         for k in range(dm.start(), dm.end()):
             mask[k] = True
@@ -416,6 +569,9 @@ def _protected_cluster_mask(line: str, prefix_end: int) -> list[bool]:
             mask[k] = True
     for am in _UPPER_ALNUM_PROSE_RE.finditer(line):
         for k in range(am.start(), am.end()):
+            mask[k] = True
+    for em in _MATH_EXPONENT_SPAN_RE.finditer(line):
+        for k in range(em.start(), em.end()):
             mask[k] = True
     for um in _ENCLOSING_URL_RE.finditer(line):
         for k in range(um.start(), um.end()):
@@ -471,6 +627,13 @@ def _peel_yueyi_clusters(
     def _is_digit_char(c: str) -> bool:
         return (c.isascii() and c.isdigit()) or ("０" <= c <= "９")
 
+    def _is_protected_english_tok(tok: str) -> bool:
+        if SAFE_LATIN_SPAN_RE.fullmatch(tok) or (tok.isupper() and 2 <= len(tok) <= 6):
+            return True
+        return tok.lower() in KEEP_ENGLISH_WORDS and not (
+            tok.islower() and tok in _LOWERCASE_2LETTER_ACRONYM_NOISE
+        )
+
     def _is_unprotected_ascii_alpha_at(idx_a: int) -> bool:
         if not (0 <= idx_a < n) or cprot[idx_a] or not (line[idx_a].isascii() and line[idx_a].isalpha()):
             return False
@@ -480,14 +643,7 @@ def _peel_yueyi_clusters(
         hi_a = idx_a + 1
         while hi_a < n and not cprot[hi_a] and line[hi_a].isascii() and line[hi_a].isalpha():
             hi_a += 1
-        tok_a = line[lo_a:hi_a]
-        if (
-            SAFE_LATIN_SPAN_RE.fullmatch(tok_a)
-            or tok_a.lower() in KEEP_ENGLISH_WORDS
-            or (tok_a.isupper() and 2 <= len(tok_a) <= 6)
-        ):
-            return False
-        return True
+        return not _is_protected_english_tok(line[lo_a:hi_a])
 
     def _is_mixed_digit_noise(idx_n: int) -> bool:
         if not (0 <= idx_n < n) or cprot[idx_n]:
@@ -500,8 +656,11 @@ def _peel_yueyi_clusters(
         if pos < prefix_end or pos >= n or cprot[pos]:
             return 0
         ch = line[pos]
-        if YUEYI_INVISIBLE_RE.match(ch) or YUEYI_HARD_ANCHOR_RE.match(ch):
+        if YUEYI_INVISIBLE_RE.match(line, pos):
             return 1
+        m_hard = YUEYI_HARD_ANCHOR_RE.match(line, pos)
+        if m_hard and m_hard.end() <= n:
+            return m_hard.end() - pos
         # Circled numerals, hard symbols, Yueyi math/symbol glue (full-width digits use noise-adjacency guard below)
         if ch in CIRCLED_INLINE_SET or ch in HARD_INLINE_SYM_SET or ch in _CLUSTER_EXTRA_SYM:
             return 1
@@ -517,7 +676,7 @@ def _peel_yueyi_clusters(
             while j < n and line[j].isascii() and line[j].isalpha() and not cprot[j]:
                 j += 1
             tok = line[pos:j]
-            if SAFE_LATIN_SPAN_RE.fullmatch(tok) or tok.lower() in KEEP_ENGLISH_WORDS or (tok.isupper() and 2 <= len(tok) <= 6):
+            if _is_protected_english_tok(tok):
                 return 0
             if len(tok) <= 6 or pos in seed_pos_set or (pos > 0 and pos - 1 in seed_pos_set):
                 return j - pos
@@ -534,22 +693,22 @@ def _peel_yueyi_clusters(
             if (j - pos <= 2) and adjacent_to_noise:
                 return j - pos
             return 0
-        # Multi-char Yueyi brand token or `越已` touching cluster
+        # Multi-char Yueyi brand token or `越已`/`玥漪`/`越漪` touching cluster
         for bpat in (YUEYI_BRAND_AD_RE, YUEYI_DIRTY_BRAND_RE):
             bm = bpat.match(line, pos)
             if bm and bm.end() <= n and bm.group() not in ("亻尔", "衤三"):
                 return bm.end() - pos
-        if line.startswith("越已", pos) and near_seed_dist <= 3:
+        if line[pos : pos + 2] in ("越已", "玥漪", "越漪") and near_seed_dist <= 3:
             return 2
         # Parenthesized single CJK digit like （九） / （三）
         if ch in "（(":
             close_c = "）" if ch == "（" else ")"
             if pos + 2 < n and line[pos + 1] in _CJK_NUM_CHAR_SET and line[pos + 2] == close_c:
                 return 3
-        # TIER_R watermark char inside/touching cluster
+        # Strictly unambiguous Tier-R soup char inside/touching cluster (never ambiguous names/idioms)
         if (
             is_simplified
-            and ch in TIER_R_WATERMARK_CJK
+            and ch in _PASS2_STANDALONE_TIER_R
             and ch not in stable_rare_chars
             and not prot_mask[pos]
             and not (ch in _SIMPLIFIED_LEXICON_TIER_R and tier_r_lex_mask[pos])
@@ -575,7 +734,7 @@ def _peel_yueyi_clusters(
                 bm = bpat.match(line, k)
                 if bm and bm.end() == pos + 1 and bm.group() not in ("亻尔", "衤三"):
                     return bm.end() - bm.start()
-        if pos >= prefix_end + 1 and line[pos - 1 : pos + 1] == "越已" and near_seed_dist <= 3:
+        if pos >= prefix_end + 1 and line[pos - 1 : pos + 1] in ("越已", "玥漪", "越漪") and near_seed_dist <= 3:
             return 2
         # Short digit (ASCII or full-width 1-2 chars) ONLY when rev-expanding across unprotected alpha/circled/math noise
         if _is_digit_char(line[pos]):
@@ -598,7 +757,7 @@ def _peel_yueyi_clusters(
                 k -= 1
             k += 1
             tok = line[k : pos + 1]
-            if SAFE_LATIN_SPAN_RE.fullmatch(tok) or tok.lower() in KEEP_ENGLISH_WORDS or (tok.isupper() and 2 <= len(tok) <= 6):
+            if _is_protected_english_tok(tok):
                 return 0
             if (
                 len(tok) <= 6
@@ -608,6 +767,10 @@ def _peel_yueyi_clusters(
             ):
                 return pos - k + 1
             return 0
+        if pos >= prefix_end + 1:
+            m_hard_rev = YUEYI_HARD_ANCHOR_RE.match(line, pos - 1)
+            if m_hard_rev and m_hard_rev.end() == pos + 1:
+                return 2
         # All multi-char backward patterns are handled above; fallback strictly to 1-char glue checks
         return 1 if _is_glue_at(pos, near_seed_dist) == 1 else 0
 
@@ -764,6 +927,31 @@ def _peel_yueyi_clusters(
     return ops, anchors
 
 
+_NON_WATERMARK_CLEANUP_REASONS = frozenset(
+    {"word_internal_censor_symbol", "inline_site_ad_pattern", "explicit_inline_ad"}
+)
+
+
+def _cleanup_del_base_reason(op: EditOp) -> str:
+    return op.reason.split("+", 1)[0]
+
+
+def _is_non_watermark_del(op: EditOp) -> bool:
+    return _cleanup_del_base_reason(op) in _NON_WATERMARK_CLEANUP_REASONS or op.before.lower().startswith("[img")
+
+
+def _is_watermark_span_del(op: EditOp) -> bool:
+    if _is_non_watermark_del(op):
+        return False
+    return _cleanup_del_base_reason(op).startswith(("yueyi_", "tier_c_", "eligible_", "tier_r_", "inline_"))
+
+
+def _is_watermark_trigger_del(op: EditOp) -> bool:
+    if _is_non_watermark_del(op):
+        return False
+    return _cleanup_del_base_reason(op).startswith(("yueyi_", "inline_", "tier_r_"))
+
+
 def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[EditOp]:
     """Safely remove empty brackets (`（）`/`()`) and stray CJK spaces created by approved deletions."""
     by_line: dict[int, list[EditOp]] = {}
@@ -785,6 +973,11 @@ def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[E
             continue
         approved_spans = sorted((e.start, e.end) for e in ops if e.status == "approved" and e.op != "clear_line")
         del_spans = [(e.start, e.end) for e in del_ops]
+        # Provenance-partitioned deletion spans: exclude plain word-internal censor `^` and `[img]`/site ad deletions.
+        glue_del_spans = [(e.start, e.end) for e in del_ops if not _is_non_watermark_del(e)]
+        wm_del_spans = [(e.start, e.end) for e in del_ops if _is_watermark_span_del(e)]
+        line_wm_extra_spans: list[tuple[int, int]] = []
+        line_wm_extra_reasons: list[str] = []
 
         # Build rendered line & index map after existing approved edits
         r_chars: list[str] = []
@@ -806,7 +999,33 @@ def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[E
             continue
 
         line_claimed = list(approved_spans)
-        # 1. Newly emptied / stub brackets whose span contained or touched an approved del edit
+
+        def _emit_unclaimed_subspans(orig_indices: list[int], reason: str, *, watermark_derived: bool = False) -> None:
+            unclaimed = [idx for idx in orig_indices if not any(st <= idx < en for st, en in line_claimed)]
+            if not unclaimed:
+                return
+            sub_lo = sub_hi = unclaimed[0]
+            runs: list[tuple[int, int]] = []
+            for idx in unclaimed[1:]:
+                if idx == sub_hi + 1:
+                    sub_hi = idx
+                else:
+                    runs.append((sub_lo, sub_hi + 1))
+                    sub_lo = sub_hi = idx
+            runs.append((sub_lo, sub_hi + 1))
+            for s_lo, s_hi in runs:
+                extra_ops.append(
+                    EditOp(
+                        line=ln, start=s_lo, end=s_hi, op="del", before=orig[s_lo:s_hi], after="",
+                        tier="rule_sym", reason=reason, source="rule:post_cleanup", status="approved",
+                    )
+                )
+                line_claimed.append((s_lo, s_hi))
+                if watermark_derived:
+                    line_wm_extra_spans.append((s_lo, s_hi))
+                    line_wm_extra_reasons.append(reason)
+
+        # 1. Newly emptied / stub brackets whose span strictly contained an approved del edit
         for m in empty_b_re.finditer(rendered):
             r_st, r_en = m.start(), m.end()
             orig_indices = [r_to_orig[k] for k in range(r_st, r_en) if r_to_orig[k] >= 0]
@@ -814,11 +1033,15 @@ def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[E
                 continue
             o_lo, o_hi = orig_indices[0], orig_indices[-1] + 1
             touched_by_del = any(
-                (o_lo <= d_st and d_en <= o_hi) or d_en == o_lo or d_st == o_hi
+                o_lo <= d_st and d_en <= o_hi
                 for d_st, d_en in del_spans
             )
             if not touched_by_del:
                 continue
+            touched_by_wm = any(
+                o_lo <= d_st and d_en <= o_hi
+                for d_st, d_en in wm_del_spans
+            )
             # Emit individual del ops over surviving original sub-spans inside [o_lo, o_hi)
             k = o_lo
             while k < o_hi:
@@ -843,9 +1066,12 @@ def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[E
                     )
                 )
                 line_claimed.append((k, k2))
+                if touched_by_wm:
+                    line_wm_extra_spans.append((k, k2))
+                    line_wm_extra_reasons.append("post_edit_empty_parens")
                 k = k2
 
-        # 2. Stray horizontal spaces between CJK (or before sentence punct) created directly at a del boundary
+        # 2. Stray horizontal spaces between CJK (or before sentence punct) strictly bridging a deleted span
         prefix_end = _heading_protect_end(orig)
         for m in stray_sp_re.finditer(rendered):
             r_st, r_en = m.start(), m.end()
@@ -861,108 +1087,85 @@ def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[E
             o_lo, o_hi = orig_indices[0], orig_indices[-1] + 1
             if o_lo < prefix_end:
                 continue
-            # Preserve 1 space right after paragraph lead or chapter prefix
-            if not any(d_en == o_lo or d_st == o_hi or (o_lo <= d_st and d_en <= o_hi) for d_st, d_en in del_spans):
+            # Only remove spaces that directly bridge or lie inside a deleted span (never pre-existing spaces elsewhere)
+            if not any(o_lo <= d_st and d_en <= o_hi for d_st, d_en in del_spans):
                 continue
-            if any(not (o_hi <= st or o_lo >= en) for st, en in line_claimed):
-                continue
-            extra_ops.append(
-                EditOp(
-                    line=ln,
-                    start=o_lo,
-                    end=o_hi,
-                    op="del",
-                    before=orig[o_lo:o_hi],
-                    after="",
-                    tier="rule_sym",
-                    reason="post_edit_stray_space",
-                    source="rule:post_cleanup",
-                    status="approved",
-                )
-            )
-            line_claimed.append((o_lo, o_hi))
+            touched_by_wm = any(o_lo <= d_st and d_en <= o_hi for d_st, d_en in wm_del_spans)
+            _emit_unclaimed_subspans(orig_indices, "post_edit_stray_space", watermark_derived=touched_by_wm)
 
-        def _emit_unclaimed_subspans(orig_indices: list[int], reason: str) -> None:
-            unclaimed = [idx for idx in orig_indices if not any(st <= idx < en for st, en in line_claimed)]
-            if not unclaimed:
-                return
-            sub_lo = sub_hi = unclaimed[0]
-            runs: list[tuple[int, int]] = []
-            for idx in unclaimed[1:]:
-                if idx == sub_hi + 1:
-                    sub_hi = idx
-                else:
-                    runs.append((sub_lo, sub_hi + 1))
-                    sub_lo = sub_hi = idx
-            runs.append((sub_lo, sub_hi + 1))
-            for s_lo, s_hi in runs:
-                extra_ops.append(
-                    EditOp(
-                        line=ln, start=s_lo, end=s_hi, op="del", before=orig[s_lo:s_hi], after="",
-                        tier="rule_sym", reason=reason, source="rule:post_cleanup", status="approved",
-                    )
-                )
-                line_claimed.append((s_lo, s_hi))
-
-        # 3. Stranded glue punctuation (`~`, `-`, `,`, non-CJK-CJK `·`) directly touching or spanning an approved del edit
+        # 3. Stranded glue punctuation (`~`, `-`, `,`, non-CJK-CJK `·`) directly touching or spanning a watermark/LLM del edit
         _stranded_glue_re = re.compile(r"[~,\-·]+")
-        for m in _stranded_glue_re.finditer(rendered):
-            r_st, r_en = m.start(), m.end()
-            tok = m.group()
-            prev_c = rendered[r_st - 1] if r_st > 0 else ""
-            next_c = rendered[r_en] if r_en < len(rendered) else ""
-            # Never touch `·` between two CJK chars (character names like 艾因诺·芙兰达)
-            if tok == "·" and _is_cjk(prev_c) and _is_cjk(next_c):
-                continue
-            # Only strip when adjacent to CJK or sentence boundary punctuation (never inside English/numbers like K-12)
-            if (prev_c.isascii() and prev_c.isalnum()) or (next_c.isascii() and next_c.isalnum()):
-                continue
-            if not (prev_c in "。！？，；：”」】" or _is_cjk(prev_c) or r_st == 0):
-                continue
-            if not (next_c in "。！？，；：”」】“「" or _is_cjk(next_c) or r_en == len(rendered)):
-                continue
-            # Never delete genuine standalone comma between two CJK clauses unless part of `~` / `-` / `·` noise or after sentence punct
-            if tok == "," and _is_cjk(prev_c) and _is_cjk(next_c):
-                continue
-            orig_indices = [r_to_orig[k] for k in range(r_st, r_en) if r_to_orig[k] >= 0]
-            if not orig_indices:
-                continue
-            o_lo, o_hi = orig_indices[0], orig_indices[-1] + 1
-            if o_lo < prefix_end:
-                continue
-            if not any(d_en == o_lo or d_st == o_hi or (d_st < o_hi and o_lo < d_en) for d_st, d_en in del_spans):
-                continue
-            _emit_unclaimed_subspans(orig_indices, "post_edit_stranded_glue_punct")
-
-        # 4. Unbalanced stray single bracket (`)` / `）` / `(` / `（`) touching an approved del edit
-        for b_open, b_close in (("(", ")"), ("（", "）")):
-            c_open, c_close = rendered.count(b_open), rendered.count(b_close)
-            if c_open == c_close:
-                continue
-            target_b = b_close if c_close > c_open else b_open
-            for r_i, r_ch in enumerate(rendered):
-                if r_ch != target_b:
+        if glue_del_spans:
+            for m in _stranded_glue_re.finditer(rendered):
+                r_st, r_en = m.start(), m.end()
+                tok = m.group()
+                prev_c = rendered[r_st - 1] if r_st > 0 else ""
+                next_c = rendered[r_en] if r_en < len(rendered) else ""
+                # Never touch `·` between two CJK chars (character names like 艾因诺·芙兰达)
+                if tok == "·" and _is_cjk(prev_c) and _is_cjk(next_c):
                     continue
-                o_idx = r_to_orig[r_i]
-                if o_idx < prefix_end or o_idx < 0:
+                # Only strip when adjacent to CJK or sentence boundary punctuation (never inside English/numbers like K-12)
+                if (prev_c.isascii() and prev_c.isalnum()) or (next_c.isascii() and next_c.isalnum()):
                     continue
-                if not any(d_en == o_idx or d_st == o_idx + 1 or abs(d_en - o_idx) <= 2 or abs(d_st - (o_idx + 1)) <= 2 for d_st, d_en in del_spans):
+                if not (prev_c in "。！？，；：”」】" or _is_cjk(prev_c) or r_st == 0):
                     continue
-                if any(not (o_idx + 1 <= st or o_idx >= en) for st, en in line_claimed):
+                if not (next_c in "。！？，；：”」】“「" or _is_cjk(next_c) or r_en == len(rendered)):
                     continue
-                extra_ops.append(
-                    EditOp(
-                        line=ln, start=o_idx, end=o_idx + 1, op="del", before=orig[o_idx : o_idx + 1], after="",
-                        tier="rule_sym", reason="post_edit_unbalanced_bracket", source="rule:post_cleanup", status="approved",
-                    )
+                # Never delete genuine standalone comma between two CJK clauses unless part of `~` / `-` / `·` noise or after sentence punct
+                if tok == "," and _is_cjk(prev_c) and _is_cjk(next_c):
+                    continue
+                orig_indices = [r_to_orig[k] for k in range(r_st, r_en) if r_to_orig[k] >= 0]
+                if not orig_indices:
+                    continue
+                o_lo, o_hi = orig_indices[0], orig_indices[-1] + 1
+                if o_lo < prefix_end:
+                    continue
+                if not any(d_en == o_lo or d_st == o_hi or (d_st < o_hi and o_lo < d_en) for d_st, d_en in glue_del_spans):
+                    continue
+                touched_by_wm = any(
+                    d_en == o_lo or d_st == o_hi or (d_st < o_hi and o_lo < d_en)
+                    for d_st, d_en in (wm_del_spans + line_wm_extra_spans)
                 )
-                line_claimed.append((o_idx, o_idx + 1))
-                break
+                _emit_unclaimed_subspans(orig_indices, "post_edit_stranded_glue_punct", watermark_derived=touched_by_wm)
+
+        # 4. Unbalanced stray single bracket (`)` / `）` / `(` / `（`) touching a watermark/LLM del edit
+        if glue_del_spans:
+            for b_open, b_close in (("(", ")"), ("（", "）")):
+                c_open, c_close = rendered.count(b_open), rendered.count(b_close)
+                if c_open == c_close:
+                    continue
+                target_b = b_close if c_close > c_open else b_open
+                for r_i, r_ch in enumerate(rendered):
+                    if r_ch != target_b:
+                        continue
+                    o_idx = r_to_orig[r_i]
+                    if o_idx < prefix_end or o_idx < 0:
+                        continue
+                    if not any(d_en == o_idx or d_st == o_idx + 1 or abs(d_en - o_idx) <= 2 or abs(d_st - (o_idx + 1)) <= 2 for d_st, d_en in glue_del_spans):
+                        continue
+                    if any(not (o_idx + 1 <= st or o_idx >= en) for st, en in line_claimed):
+                        continue
+                    touched_by_wm = any(
+                        d_en == o_idx or d_st == o_idx + 1 or abs(d_en - o_idx) <= 2 or abs(d_st - (o_idx + 1)) <= 2
+                        for d_st, d_en in (wm_del_spans + line_wm_extra_spans)
+                    )
+                    extra_ops.append(
+                        EditOp(
+                            line=ln, start=o_idx, end=o_idx + 1, op="del", before=orig[o_idx : o_idx + 1], after="",
+                            tier="rule_sym", reason="post_edit_unbalanced_bracket", source="rule:post_cleanup", status="approved",
+                        )
+                    )
+                    line_claimed.append((o_idx, o_idx + 1))
+                    if touched_by_wm:
+                        line_wm_extra_spans.append((o_idx, o_idx + 1))
+                        line_wm_extra_reasons.append("post_edit_unbalanced_bracket")
+                    break
 
         # 5. Stranded mixed alphanumeric / circled / single digit (`1iNq`, `差8点`, `i①`) or `越已` glued right next to a watermark del edit
-        has_watermark_del = any(
-            e.reason.startswith(("yueyi_", "inline_", "tier_r_")) for e in del_ops
-        ) or any(e.line == ln and e.reason.startswith("post_edit_") for e in extra_ops)
+        has_watermark_del = any(_is_watermark_trigger_del(e) for e in del_ops) or any(
+            r in ("post_edit_stranded_glue_punct", "post_edit_unbalanced_bracket")
+            for r in line_wm_extra_reasons
+        )
         if has_watermark_del:
             rendered5_chars: list[str] = []
             r5_to_orig: list[int] = []
@@ -973,22 +1176,24 @@ def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[E
                 rendered5_chars.append(ch)
                 r5_to_orig.append(o_idx)
             rendered5 = "".join(rendered5_chars)
-            wm_spans = [
-                (e.start, e.end)
-                for e in del_ops
-                if e.reason.startswith(("yueyi_", "tier_c_", "eligible_", "tier_r_", "inline_"))
-            ] + [
-                (e.start, e.end)
-                for e in extra_ops
-                if e.line == ln
-            ]
+            safe_lat5_mask = [False] * len(rendered5)
+            for sm in SAFE_LATIN_SPAN_RE.finditer(rendered5):
+                for k in range(sm.start(), sm.end()):
+                    safe_lat5_mask[k] = True
+            wm_spans = wm_del_spans + line_wm_extra_spans
             _stub_re = re.compile(r"(?<=[\u4e00-\u9fff])(?:[A-Za-z0-9\u2460-\u2473]{1,6}|越已)(?=[\u4e00-\u9fff·。！？，；：”」】])")
             for m in _stub_re.finditer(rendered5):
                 tok = m.group()
                 r_st, r_en = m.start(), m.end()
+                if any(safe_lat5_mask[k] for k in range(r_st, r_en)):
+                    continue
+                is_kept5 = (
+                    tok.lower() in KEEP_ENGLISH_WORDS
+                    and not (tok.islower() and tok in _LOWERCASE_2LETTER_ACRONYM_NOISE)
+                )
                 if (
                     SAFE_LATIN_SPAN_RE.fullmatch(tok)
-                    or tok.lower() in KEEP_ENGLISH_WORDS
+                    or is_kept5
                     or tok.isdigit()
                     or (tok.isupper() and 2 <= len(tok) <= 6)
                     or bool(_UPPER_ALNUM_PROSE_RE.fullmatch(tok))
@@ -1000,10 +1205,10 @@ def cleanup_post_edit_artifacts(lines: list[str], edits: list[EditOp]) -> list[E
                 o_lo, o_hi = orig_indices[0], orig_indices[-1] + 1
                 if o_lo < prefix_end:
                     continue
-                # Must directly touch or span a watermark/LLM/post_edit del span
+                # Must directly touch or span a watermark-derived del span
                 if not any(d_en == o_lo or d_st == o_hi or (d_st < o_hi and o_lo < d_en) for d_st, d_en in wm_spans):
                     continue
-                _emit_unclaimed_subspans(orig_indices, "post_edit_stranded_yueyi_stub")
+                _emit_unclaimed_subspans(orig_indices, "post_edit_stranded_yueyi_stub", watermark_derived=True)
 
     return extra_ops
 
@@ -1048,7 +1253,7 @@ def _peel_pass1_and_2(
         if idx in skip_lines or not line.strip():
             continue
         sh = build_shadow(line)
-        ev = _line_corruption_evidence(line, sh)
+        ev, non_latin_ev = _line_corruption_evidence_parts(line, sh)
         heading_prefix_end = _heading_protect_end(line)
         if heading_prefix_end > 0:
             tail_str = line[heading_prefix_end:]
@@ -1056,7 +1261,7 @@ def _peel_pass1_and_2(
                 YUEYI_NOISE_CHAR_RE.search(tail_str)
                 or YUEYI_BRAND_AD_RE.search(tail_str)
                 or YUEYI_DIRTY_BRAND_RE.search(tail_str)
-                or any(c in CIRCLED_INLINE_SET or c in TIER_R_WATERMARK_CJK for c in tail_str)
+                or any(c in CIRCLED_INLINE_SET or c in _PASS2_STANDALONE_TIER_R for c in tail_str)
                 or ev >= 2
             )
             if not has_dirty_heading_tail:
@@ -1077,7 +1282,7 @@ def _peel_pass1_and_2(
                     op="del",
                     before=line[st:en],
                     after="",
-                    tier="ad",
+                    tier="soup",
                     reason="tail_group_soup",
                     source="rule:inline_rules",
                     status="approved",
@@ -1211,6 +1416,31 @@ def _peel_pass1_and_2(
             line_ops.extend(cluster_ops)
             line_anchors.extend(cluster_anchors)
 
+            # 0e. Contiguous financial-numeral watermark runs (>=3 financial numerals on a confirmed dirty line)
+            if ev >= 2 or line_anchors:
+                for st_f, en_f, strict_fin_cnt in _find_financial_numeral_runs(
+                    line, heading_prefix_end, tail_span[0] if tail_span else len(line)
+                ):
+                    if any(prot_mask[k] for k in range(st_f, en_f)):
+                        continue
+                    if is_trad_line and strict_fin_cnt < 4:
+                        continue
+                    line_ops.append(
+                        EditOp(
+                            line=idx,
+                            start=st_f,
+                            end=en_f,
+                            op="del",
+                            before=line[st_f:en_f],
+                            after="",
+                            tier="rule_tier_r",
+                            reason="tier_r_financial_numeral_run",
+                            source="rule:inline_pass2",
+                            status="approved",
+                        )
+                    )
+                    line_anchors.append(st_f)
+
             n = len(line)
             i = heading_prefix_end
             unbalanced_ascii_parens = line.count("(") != line.count(")")
@@ -1259,7 +1489,17 @@ def _peel_pass1_and_2(
                     i += 1
                     continue
 
-                if (ch in HARD_INLINE_SYM_SET or (ch in ("⊙", "∞") and not kaomoji_mask[i] and ev >= 2)) and not (ch == "%" and prev_ch.isdigit()):
+                if (
+                    (ch in HARD_INLINE_SYM_SET or (ch in ("⊙", "∞") and not kaomoji_mask[i] and ev >= 2))
+                    and not (ch == "%" and prev_ch.isdigit())
+                    and not (
+                        ch == "^"
+                        and prev_ch.isascii()
+                        and (prev_ch.isalnum() or prev_ch == ")")
+                        and next_ch.isascii()
+                        and (next_ch.isalnum() or next_ch in "-(")
+                    )
+                ):
                     line_ops.append(
                         EditOp(
                             line=idx,
@@ -1357,18 +1597,21 @@ def _peel_pass1_and_2(
                     i += 1
                     continue
 
-                # Stray Latin letters / short lowercase tokens (ls, ai, nn, yu, qi, etc.) in dirty lines
+                # Stray Latin letters / short lowercase tokens (ls, ai, nn, yu, qi, etc.) in dirty lines.
+                # Require independent watermark evidence (non-Latin score >= 3 or confirmed Yueyi cluster).
                 if ch.isascii() and ch.isalpha() and not safe_lat_mask[i]:
                     j = i
-                    while j < n and line[j].isascii() and line[j].isalpha():
+                    while j < n and line[j].isascii() and line[j].isalpha() and not safe_lat_mask[j]:
                         j += 1
                     tok = line[i:j]
                     after_tok = line[j] if j < n else ""
-                    is_kept_word = tok.lower() in KEEP_ENGLISH_WORDS and not (
-                        tok == "ai" and prev_ch in ":：" and after_tok in "“\""
+                    is_kept_word = (
+                        tok.lower() in KEEP_ENGLISH_WORDS
+                        and not (tok.islower() and tok in _LOWERCASE_2LETTER_ACRONYM_NOISE)
                     )
                     if (
-                        not is_kept_word
+                        (non_latin_ev >= 3 or bool(cluster_ops))
+                        and not is_kept_word
                         and (_is_cjk(prev_ch) or prev_ch in "\",，:：*/" or prev_ch in CIRCLED_INLINE_SET)
                         and (_is_cjk(after_tok) or after_tok in "\",，:：“”*/" or after_tok in CIRCLED_INLINE_SET)
                         and (
@@ -1377,7 +1620,11 @@ def _peel_pass1_and_2(
                             or (len(tok) == 2 and tok.islower())
                         )
                         and not (tok.isupper() and len(tok) >= 2)
-                        and not (len(tok) == 1 and after_tok in "级血型超形")
+                        and not (
+                            len(tok) == 1
+                            and tok.isupper()
+                            and after_tok in "级血型超形盘光恤股轮站座区栋班组队类款版面端口线片药剂针菌毒星城市国省号"
+                        )
                     ):
                         line_ops.append(
                             EditOp(
@@ -1399,7 +1646,7 @@ def _peel_pass1_and_2(
 
                 if (
                     is_simplified
-                    and ch in TIER_R_WATERMARK_CJK
+                    and ch in _PASS2_STANDALONE_TIER_R
                     and ch not in stable_rare_chars
                     and not prot_mask[i]
                     and not (ch in _SIMPLIFIED_LEXICON_TIER_R and tier_r_lex_mask[i])
@@ -1485,11 +1732,20 @@ def _render_peeled_with_map(orig_line: str, ranges: list[tuple[int, int]]) -> tu
     return "".join(chars), omap
 
 
+_CORE_WATERMARK_CHARS = set(
+    "零灵玲龄澪陵磷凌泠淋霖一壹医伊衣仪异艺易亦亿二贰尔"
+    "三叁伞散删衫杉珊四肆思司斯私似死师五伍午舞武无吴吾呜捂物务"
+    "六陆留刘柳琉溜遛榴硫七柒齐气起器旗奇企妻弃漆祁八捌巴把吧扒芭罢坝疤"
+    "九玖久酒究韭揪鸠咎就群裙峮裠灵梦猛撩聊掺"
+)
+
+
 def _compute_book_eligible_cjk(
     lines: list[str],
     skip_lines: set[int],
     dirty_lines: set[int],
     soup_lines: set[int],
+    orig_lines: list[str] | None = None,
 ) -> set[str]:
     cnt_a: Counter[str] = Counter()
     cnt_b: Counter[str] = Counter()
@@ -1508,10 +1764,11 @@ def _compute_book_eligible_cjk(
             cnt_a.update(cjk)
             tot_a += len(cjk)
 
+    soup_source = lines if orig_lines is None else orig_lines
     eligible: set[str] = set()
     for idx in soup_lines:
-        if 1 <= idx <= len(lines):
-            for ch in lines[idx - 1]:
+        if 1 <= idx <= len(soup_source):
+            for ch in soup_source[idx - 1]:
                 if _is_cjk(ch):
                     d, _ = char_digit_info(build_shadow(ch).text)
                     if d is not None or ch in set("群裙峮裠箘灵梦猛撩聊"):
@@ -1536,13 +1793,7 @@ def _compute_book_eligible_cjk(
                 eligible.add(ch)
 
     if len(dirty_lines) >= 3:
-        core_watermarks = set(
-            "零灵玲龄澪陵磷凌泠淋霖一壹医伊衣仪异艺易亦亿二贰尔"
-            "三叁伞散删衫杉珊四肆思司斯私似死师五伍午舞武无吴吾呜捂物务"
-            "六陆留刘柳琉溜遛榴硫七柒齐气起器旗奇企妻弃漆祁八捌巴把吧扒芭罢坝疤"
-            "九玖久酒究韭揪鸠咎就群裙峮裠灵梦猛撩聊掺"
-        )
-        eligible.update(core_watermarks)
+        eligible.update(_CORE_WATERMARK_CHARS)
 
     return eligible
 
@@ -1611,7 +1862,7 @@ def _window_cjk_indices(
         return set()
 
     extra_anchors = list(anchors)
-    for pat in ("月椅", "亻尔", "月漪", "栎怡", "悦怡", "玥漪", "越漪"):
+    for pat in ("月椅", "亻尔", "月漪"):
         pos = 0
         while True:
             hit = orig_line.find(pat, pos)
@@ -1659,12 +1910,15 @@ def analyze_inline_pollution(
 
     # Fast pre-filter before shadow building: skip shadow for obviously plain clean lines when scanning huge books
     _fast_dirty_hint_re = re.compile(
-        r"[\^`{}\[\]|\\<>$#@&%〃_⊙∞∆∅⍳\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u0337"
-        r"\u0100-\u02af\u0370-\u03ff\u0488\u0489\u0500-\u05ff\u10a0-\u10ff\u1200-\u16ff\u19d0-\u19df"
-        r"\u1d00-\u1fff\u2113\u212f\u2160-\u2188\u2205\u2206\u2373\u3021-\u302f\u3036\u303b\ua720-\uabbf"
-        r"\U00010280-\U0001034f\U0001d400-\U0001d7ff①-⓿➀-➓]|"
+        rf"(?:{YUEYI_INVISIBLE_RE.pattern}|"
+        rf"[\^`{{}}\[\]|\\<>$#@&%〃_⊙∞∆∅⍳"
+        rf"{_EXOTIC_NON_PINYIN_LATIN_EXT}\u0488\u0489\u0500-\u05ff\u10a0-\u10ff\u1200-\u16ff\u19d0-\u19df"
+        rf"{_EXOTIC_LATIN_EXT_ADDL}\u2113\u212f\u2205\u2206\u2373\u3021-\u302f\u3036\u303b\ua720-\uabbf"
+        rf"\U00010280-\U0001034f\U0001d400-\U0001d7ff①-⓿➀-➓]|"
         r"(?<![\u0400-\u04ff])[\u0400-\u04ff]{1,2}(?![\u0400-\u04ff])|"
-        r"(?<=[\u4e00-\u9fff])[A-Za-z;()](?=[\u4e00-\u9fff])|月椅|亻尔|月漪|栎怡|悦怡|玥漪|越漪"
+        r"(?<=[\u4e00-\u9fff])[A-Za-z;()](?=[\u4e00-\u9fff])|月椅|亻尔|月漪|"
+        r"(?:月|栎|悦|玥|越|阅)(?:[·\-_~/]{1,2}|[·\-_~`^/]{2})(?:漪|怡|椅)|"
+        r"(?:月|栎|悦|玥|越|阅)[`^](?:漪|椅))"
     )
     initial_clean: list[str] = []
     initial_dirty: set[int] = set()
@@ -1700,7 +1954,9 @@ def analyze_inline_pollution(
     if dirty_lines:
         proper_nouns.update(_mine_proper_nouns([post_peel_all[i - 1] for i in dirty_lines if post_peel_all[i - 1]]))
 
-    eligible_cjk = _compute_book_eligible_cjk(post_peel_all, skip_lines, dirty_lines, soup_line_nums)
+    eligible_cjk = _compute_book_eligible_cjk(
+        post_peel_all, skip_lines, dirty_lines, soup_line_nums, orig_lines=lines
+    )
 
     tasks: list[DirtyLineTask] = []
     for idx, orig_line in enumerate(lines, start=1):
@@ -1711,13 +1967,43 @@ def analyze_inline_pollution(
             continue
         if heading_prefix_end > 0 and idx not in deleted_ranges and not YUEYI_NOISE_CHAR_RE.search(orig_line[heading_prefix_end:]):
             continue
+        sh_orig = build_shadow(orig_line)
+        _, non_latin_ev = _line_corruption_evidence_parts(orig_line, sh_orig)
+        is_confirmed_dirty = non_latin_ev >= 2 or bool(anchor_positions.get(idx))
         peeled, omap = _render_peeled_with_map(orig_line, deleted_ranges.get(idx, []))
         win_indices = _window_cjk_indices(orig_line, peeled, omap, anchor_positions.get(idx, []))
         cjk_chars = [c for c in peeled if _is_cjk(c)]
         if len(cjk_chars) < 4:
             continue
+        is_trad_line = _is_traditional_line(orig_line, sh_orig)
+        tier_r_lex_mask = _lexicon_tier_r_mask(peeled)
+        ambig_indices: set[int] = set()
+        if is_confirmed_dirty:
+            ambig_indices = {
+                p_idx
+                for p_idx, ch in enumerate(peeled)
+                if ch in _AMBIGUOUS_TIER_R_CJK
+                and not (ch in _SIMPLIFIED_LEXICON_TIER_R and tier_r_lex_mask[p_idx])
+                and not (is_trad_line and ch in _TRAD_VARIANT_TIER_R)
+            }
+        # On isolated confirmed dirty lines when book-level eligible_cjk is empty (len(dirty_lines) < 3),
+        # tag contiguous >=3-char watermark homophone runs (e.g. `巴三七`) without unlocking book-wide core_watermarks.
+        hom_run_indices: set[int] = set()
+        if is_confirmed_dirty and not eligible_cjk:
+            run_start_p = -1
+            for p_idx, ch in enumerate(peeled):
+                if ch in _CORE_WATERMARK_CHARS:
+                    if run_start_p < 0:
+                        run_start_p = p_idx
+                else:
+                    if run_start_p >= 0 and p_idx - run_start_p >= 3:
+                        hom_run_indices.update(range(run_start_p, p_idx))
+                    run_start_p = -1
+            if run_start_p >= 0 and len(peeled) - run_start_p >= 3:
+                hom_run_indices.update(range(run_start_p, len(peeled)))
+
         elig_cnt = sum(1 for c in cjk_chars if c in eligible_cjk)
-        if elig_cnt < 2 and len(win_indices) < 2:
+        if elig_cnt < 2 and len(win_indices) < 2 and not ambig_indices and not hom_run_indices:
             continue
 
         hard, soft = _soft_protected_indices(peeled, proper_nouns)
@@ -1727,17 +2013,37 @@ def analyze_inline_pollution(
                     hard.add(p_idx)
         candidates: list[InlineCandidateSite] = []
         tagged_parts: list[str] = []
+        # A literal marker is prose as a whole, including any CJK character
+        # that would otherwise be eligible for candidate tagging.
+        literal_marker_indices = {
+            i for m in re.finditer(r"⟦[^⟦⟧\r\n]*⟧", peeled)
+            for i in range(m.start(), m.end())
+        } if "⟦" in peeled else set()
         cid = 0
         for p_idx, ch in enumerate(peeled):
+            if not _is_cjk(ch) or p_idx in hard or p_idx in literal_marker_indices:
+                tagged_parts.append(ch.replace("⟦", "〖").replace("⟧", "〗"))
+                continue
+            if ch in _AMBIGUOUS_TIER_R_CJK:
+                # Never emit Tier-N or Tier-C for protected traditional prose or simplified lexicon words
+                if (is_trad_line and ch in _TRAD_VARIANT_TIER_R) or (
+                    ch in _SIMPLIFIED_LEXICON_TIER_R and tier_r_lex_mask[p_idx]
+                ):
+                    tagged_parts.append(ch.replace("⟦", "〖").replace("⟧", "〗"))
+                    continue
             is_cand = (
-                _is_cjk(ch)
-                and p_idx not in hard
-                and (ch in eligible_cjk or p_idx in win_indices)
+                ch in eligible_cjk
+                or p_idx in win_indices
+                or p_idx in ambig_indices
+                or p_idx in hom_run_indices
             )
             if is_cand:
                 cid += 1
                 orig_idx = omap[p_idx]
-                if p_idx in soft or ch in ULTRA_COMMON_PROSE_CJK:
+                if ch in _AMBIGUOUS_TIER_R_CJK:
+                    tier = "C"
+                    reason = "ambiguous_tier_r_candidate"
+                elif p_idx in soft or ch in ULTRA_COMMON_PROSE_CJK:
                     tier = "C"
                     reason = (
                         "soft_protected_lexicon" if p_idx in soft else "ultra_common_prose_cjk"
@@ -1746,7 +2052,7 @@ def analyze_inline_pollution(
                     tier = "N"
                     reason = "eligible_watermark_homophone"
                 else:
-                    tier = "C"  # Non-enriched window char stays Tier-C so cross-check protects prose!
+                    tier = "C"  # Non-enriched window/run char stays Tier-C so cross-check protects prose!
                     reason = "anchor_window_candidate"
                 candidates.append(
                     InlineCandidateSite(
@@ -1760,7 +2066,7 @@ def analyze_inline_pollution(
                 )
                 tagged_parts.append(f"⟦{cid}{ch}⟧")
             else:
-                tagged_parts.append(ch)
+                tagged_parts.append(ch.replace("⟦", "〖").replace("⟧", "〗"))
 
         if candidates:
             tasks.append(
